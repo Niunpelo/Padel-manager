@@ -1,0 +1,9 @@
+{
+  "appId": "com.padelmanager.app",
+  "appName": "Padel Manager",
+  "webDir": "www",
+  "backgroundColor": "#0C2760",
+  "android": {
+    "allowMixedContent": false
+  }
+}

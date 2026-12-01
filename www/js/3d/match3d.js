@@ -1,7 +1,7 @@
 /*
  * Padel Manager · partido en 3D
- * Pista 20 x 10 m con cristal, malla, red y focos; cuatro jugadores
- * que se mueven y golpean según la física real de la bola.
+ * Pista 20 x 10 m con cristal, malla, red y focos. Reproduce en 3D los
+ * puntos que decide el motor (engine.js): cada golpe, quién lo da y cómo acaba.
  *
  * Ejes: x = largo de la pista (-10 .. 10), z = ancho (-5 .. 5), y = altura.
  * La pareja 0 juega en x < 0 y la pareja 1 en x > 0.
@@ -255,10 +255,10 @@ export function createPadelMatch3D(container, opts = {}) {
     shadows: true, bloom: true, seed: 7, quality: 'high',
     court: { color: '#2462c9', indoor: true },
     teams: [
-      { name: 'RUIZ / MOLINA', short: 'RUI', players: ['Ruiz', 'Molina'], kit: { shirt: 0x14306e, trim: 0xe4ef3a, shorts: 0x0d1a38, racket: '#e4ef3a' } },
-      { name: 'ORTEGA / VIDAL', short: 'ORT', players: ['Ortega', 'Vidal'], kit: { shirt: 0xf4f4f2, trim: 0xd8262f, shorts: 0x1b1b1f, racket: '#d8262f' } }
+      { sides: ['drive', 'reves'], kit: { shirt: 0x14306e, trim: 0xe4ef3a, shorts: 0x0d1a38, racket: '#e4ef3a' } },
+      { sides: ['drive', 'reves'], kit: { shirt: 0xf4f4f2, trim: 0xd8262f, shorts: 0x1b1b1f, racket: '#d8262f' } }
     ],
-    onEvent: () => {}, manual: false
+    onShot: () => {}, onFx: () => {}, manual: false
   }, opts);
   const R = rng(o.seed);
 
@@ -414,54 +414,50 @@ export function createPadelMatch3D(container, opts = {}) {
   }
   const trailPos = [];
 
+
   /* --- jugadores --- */
   const skinTones = [0xe7b48f, 0xc98e66, 0xf0c39f, 0xa86e48];
   const hairTones = [0x2b1d14, 0x14110f, 0x5a3a20, 0x3a2a1a];
-  const players = [];
+  const P = [[], []];
   [0, 1].forEach((team) => {
     [0, 1].forEach((k) => {
       const kit = Object.assign({ skin: skinTones[team * 2 + k], hair: hairTones[team * 2 + k] }, o.teams[team].kit);
       const body = makePlayer(kit);
       scene.add(body.root);
-      const sgn = team === 0 ? -1 : 1;
-      const p = {
-        team, k, body, name: o.teams[team].players[k],
-        pos: new THREE.Vector3(sgn * 7, 0, (k === 0 ? 1 : -1) * 2.5 * (team === 0 ? 1 : -1)),
-        vel: new THREE.Vector3(), target: new THREE.Vector3(), speedNow: 0, lateralNow: 0, runPhase: R() * 6, swing: null,
-        facing: team === 0 ? 0 : Math.PI, maxSpeed: 5.6
-      };
-      p.target.copy(p.pos); players.push(p);
+      P[team].push({
+        team, k, body, side: (o.teams[team].sides || ['drive', 'reves'])[k],
+        pos: new THREE.Vector3(), vel: new THREE.Vector3(), target: new THREE.Vector3(),
+        speedNow: 0, lateralNow: 0, runPhase: R() * 6, swing: null, facing: 0, maxSpeed: 5.6, boost: 1, active: false
+      });
     });
   });
-  const rightVec = (team) => (team === 0 ? 1 : -1); // z del lado derecho
+  const players = P[0].concat(P[1]);
+  let flip = false;
+  const sgnOf = (t) => (t === 0 ? -1 : 1) * (flip ? -1 : 1); // en qué mitad (x) juega cada pareja
+  const rightZ = (t) => -sgnOf(t);                            // z de la derecha mirando a la red
+  const homeZ = (p) => (p.side === 'drive' ? 1 : -1) * rightZ(p.team) * 2.4;
 
   /* --- física de la bola --- */
-  const B = { p: new THREE.Vector3(), v: new THREE.Vector3(), live: false, hitter: null, bounces: 0, wallAfterBounce: false, spin: 0 };
-
-  // Avanza el estado s ({p,v,bounces,...}) un paso. Devuelve evento o null.
+  const B = { p: new THREE.Vector3(0, 1, 0), v: new THREE.Vector3(), live: false, por3: false };
   function physStep(s) {
     s.v.y -= G * DT;
     s.v.multiplyScalar(1 - 0.06 * DT);
     const prevX = s.p.x;
     s.p.addScaledVector(s.v, DT);
     let ev = null;
-    // red
     if ((prevX < 0) !== (s.p.x < 0) && s.p.y < NET_H + BALL_R && Math.abs(s.p.z) < 5) {
       s.p.x = prevX; s.v.x *= -0.15; s.v.z *= 0.3; s.v.y *= 0.2; ev = { type: 'net' };
     }
-    // suelo
     if (s.p.y < BALL_R && s.v.y < 0) {
       s.p.y = BALL_R; s.v.y = -s.v.y * 0.72; s.v.x *= 0.82; s.v.z *= 0.82;
-      ev = { type: 'floor', side: s.p.x < 0 ? 0 : 1 };
+      ev = { type: 'floor', half: s.p.x < 0 ? -1 : 1 };
     }
-    // paredes de fondo
     const ex = 10 - BALL_R;
     if (Math.abs(s.p.x) > ex && s.p.y < 4 && Math.abs(s.p.z) < 5.2) {
       const glass = s.p.y < 3;
       s.p.x = Math.sign(s.p.x) * ex; s.v.x = -s.v.x * (glass ? 0.72 : 0.25); s.v.multiplyScalar(glass ? 0.95 : 0.6);
-      ev = ev || { type: glass ? 'glass' : 'mesh', side: s.p.x < 0 ? 0 : 1 };
+      ev = ev || { type: glass ? 'glass' : 'mesh' };
     }
-    // laterales
     const ez = 5 - BALL_R;
     if (Math.abs(s.p.z) > ez && Math.abs(s.p.x) < 10.2) {
       const ax = Math.abs(s.p.x);
@@ -470,261 +466,246 @@ export function createPadelMatch3D(container, opts = {}) {
       if (s.p.y < topH) {
         const glass = s.p.y < glassH;
         s.p.z = Math.sign(s.p.z) * ez; s.v.z = -s.v.z * (glass ? 0.72 : 0.25); if (!glass) s.v.multiplyScalar(0.6);
-        ev = ev || { type: glass ? 'glass' : 'mesh', side: s.p.x < 0 ? 0 : 1 };
+        ev = ev || { type: glass ? 'glass' : 'mesh' };
       }
     }
-    if (Math.abs(s.p.x) > 11 || Math.abs(s.p.z) > 6) ev = { type: 'out' };
+    if (Math.abs(s.p.x) > 11.5 || Math.abs(s.p.z) > 6.5 || s.p.y < -1) ev = { type: 'out' };
     return ev;
   }
 
-  /* --- marcador --- */
-  const score = { pts: [0, 0], games: [[4, 3], [5, 5]], set: 1, server: 1, serverIdx: 0, golden: true, serveSide: 1 };
-  const PT = ['0', '15', '30', '40', 'AD'];
-  function scoreText() { return { pts: score.pts.map((x) => PT[Math.min(x, 3)]), games: score.games, server: score.server }; }
-
-  /* --- lógica del punto --- */
-  const st = { t: 0, phase: 'idle', phaseT: 0, plan: null, excite: 0, shots: 0, lastShot: '', mode: ['back', 'back'], camShake: 0 };
-
-  function emit(type, data) { o.onEvent(Object.assign({ type, score: scoreText(), t: st.t }, data || {})); }
-
-  function startPoint() {
-    const sv = score.server, side = score.serveSide; // 1: lado derecho del sacador
-    const sSgn = sv === 0 ? -1 : 1;
-    const rv = 1 - sv;
-    players.forEach((p) => { p.swing = null; p.vel.set(0, 0, 0); });
-    const server = players[sv * 2 + score.serverIdx];
-    const partner = players[sv * 2 + 1 - score.serverIdx];
-    const zs = side * rightVec(sv) * 2.4;
-    server.pos.set(sSgn * 8.3, 0, zs);
-    partner.pos.set(sSgn * 3.2, 0, -zs * 1.05);
-    const recv = players.filter((p) => p.team === rv);
-    // el que resta está en diagonal
-    const diagZ = -zs;
-    const rA = recv[0], rB = recv[1];
-    const rcv = Math.sign(rA.pos.z || 1) === Math.sign(diagZ) ? rA : rB;
-    const rpt = rcv === rA ? rB : rA;
-    rcv.pos.set(-sSgn * 8.8, 0, diagZ * 1.15);
-    rpt.pos.set(-sSgn * 6.6, 0, -diagZ * 1.0);
-    players.forEach((p) => { p.target.copy(p.pos); });
-    st.mode[sv] = 'net'; st.mode[rv] = 'back';
-    // bote y saque
-    B.p.set(server.pos.x - sSgn * 0.15, 0.9, server.pos.z + rightVec(sv) * 0.45);
-    B.v.set(0, 0, 0); B.live = false; B.hitter = server; B.bounces = 0;
-    st.phase = 'serve'; st.phaseT = 0; st.shots = 0; st.plan = null; trailPos.length = 0;
-    server.swing = { t0: st.t + 0.55, dur: 0.6, kind: 'forehand' };
-    emit('serve', { player: server.name });
-  }
-
-  function hitBall(p, kind) {
-    const team = p.team, s = team === 0 ? 1 : -1;
-    const from = B.p.clone();
-    const opp = 1 - team;
-    let target, tFlight, label;
-    const ax = Math.abs(from.x);
-    if (st.phase === 'serve') {
-      const diagZ = -Math.sign(from.z) * R.range(1.0, 3.8);
-      target = new THREE.Vector3(s * R.range(3.5, 6.4), 0, diagZ); tFlight = R.range(0.95, 1.1); label = 'Saque';
-    } else if (kind === 'overhead') {
-      if (R.chance(0.35) && ax < 6) { target = new THREE.Vector3(s * R.range(5.5, 7.8), 0, R.range(-3.5, 3.5)); tFlight = R.range(0.42, 0.5); label = 'Remate'; }
-      else { target = new THREE.Vector3(s * R.range(7.2, 9.0), 0, R.range(-4, 4)); tFlight = R.range(0.95, 1.15); label = R.chance(0.5) ? 'Bandeja' : 'Víbora'; }
-    } else if (kind === 'volley') {
-      target = new THREE.Vector3(s * R.range(4.5, 8.8), 0, R.range(-4.2, 4.2)); tFlight = R.range(0.7, 0.95); label = 'Volea';
-    } else {
-      const oppAtNet = st.mode[opp] === 'net';
-      if (oppAtNet && R.chance(ax > 7 ? 0.5 : 0.3)) { target = new THREE.Vector3(s * R.range(8.4, 9.6), 0, R.range(-4, 4)); tFlight = R.range(1.85, 2.25); label = 'Globo'; }
-      else if (oppAtNet && R.chance(0.35)) { target = new THREE.Vector3(s * R.range(2.2, 4.0), 0, R.range(-4, 4)); tFlight = R.range(1.0, 1.25); label = 'Chiquita'; }
-      else { target = new THREE.Vector3(s * R.range(5.5, 9.4), 0, R.range(-4.2, 4.2)); tFlight = R.range(0.9, 1.2); label = ax > 8.6 && B.wallAfterBounce ? 'Salida de pared' : 'Derecha'; }
-      if (kind === 'backhand' && label === 'Derecha') label = 'Revés';
-    }
-    // error no forzado
-    const err = st.phase !== 'serve' && R.chance(0.06 + st.shots * 0.01);
-    if (err) {
-      if (R.chance(0.5)) { target.x = -s * 0.6; tFlight *= 0.8; }
-      else { target.x = s * R.range(11.5, 13); }
-    }
-    // velocidad inicial (con margen de red)
-    let v = new THREE.Vector3();
+  /* --- trayectorias --- */
+  const rnd = (a, b) => a + (b - a) * R();
+  function solve(from, target, T, netCheck) {
+    const v = new THREE.Vector3();
     for (let i = 0; i < 25; i++) {
-      v.set((target.x - from.x) / tFlight, (target.y + BALL_R - from.y + 0.5 * G * tFlight * tFlight) / tFlight, (target.z - from.z) / tFlight);
+      v.set((target.x - from.x) / T, (BALL_R - from.y + 0.5 * G * T * T) / T, (target.z - from.z) / T);
+      if (!netCheck) break;
       const tn = (0 - from.x) / v.x;
-      if (err || tn <= 0 || tn > tFlight) break;
+      if (!(tn > 0 && tn < T)) break;
       const yn = from.y + v.y * tn - 0.5 * G * tn * tn;
-      if (yn > NET_H + 0.18) break;
-      tFlight += 0.06;
+      if (yn > NET_H + 0.16) break;
+      T += 0.06;
     }
-    v.multiplyScalar(1.03); // compensa el rozamiento del aire
-    B.v.copy(v); B.live = true; B.hitter = p; B.bounces = 0; B.wallAfterBounce = false;
-    st.shots++; st.lastShot = label;
-    // posiciones tácticas
-    if (label === 'Globo') { st.mode[team] = 'net'; st.mode[opp] = 'back'; }
-    else if (kind === 'volley' || kind === 'overhead' || label === 'Saque') st.mode[team] = 'net';
-    else if (R.chance(0.4)) st.mode[team] = 'net';
-    if (label === 'Chiquita') st.mode[opp] = 'net';
-    emit('shot', { player: p.name, team, label, speed: Math.round(v.length() * 3.6) });
-    planDefense();
+    return v.multiplyScalar(1.02);
+  }
+  const FLIGHT = { saque: [0.9, 1.05], resto: [0.9, 1.15], volea: [0.7, 0.9], bandeja: [0.95, 1.1], vibora: [0.7, 0.85], remate: [0.45, 0.55], globo: [1.8, 2.2], chiquita: [1.0, 1.2], defensa: [0.9, 1.15], salida: [0.95, 1.2] };
+  const catOf = (type) => (type === 'bandeja' || type === 'vibora' || type === 'remate' ? 'air' : type === 'volea' ? 'volley' : 'ground');
+
+  function targetFor(type, cat, half, R, attempt, receiverZ) {
+    const wide = attempt > 6 ? 1.6 : 1;
+    const z = clamp((receiverZ != null ? receiverZ : 0) + rnd(-1.3, 1.3) * wide, -4.3, 4.3);
+    const f = FLIGHT[type] || [0.9, 1.1];
+    let x, T = rnd(f[0], f[1]);
+    if (cat === 'air') { x = rnd(8.0, 9.4); T = rnd(1.75, 2.2); }
+    else if (type === 'saque') { x = rnd(3.6, 6.4); }
+    else if (type === 'chiquita') x = rnd(2.4, 4.2);
+    else if (type === 'remate') x = rnd(5.0, 7.2);
+    else if (type === 'globo') { x = rnd(8.2, 9.5); T = rnd(1.8, 2.2); }
+    else if (cat === 'volley') x = rnd(6.5, 9.4);
+    else x = rnd(5.5, 9.4);
+    return { target: new THREE.Vector3(half * x, 0, z), T };
   }
 
-  // Predice la trayectoria y busca quién y dónde puede devolverla.
-  function planDefense() {
-    const team = 1 - B.hitter.team;
-    const sim = { p: B.p.clone(), v: B.v.clone(), bounces: 0, wall: false };
+  // Busca dónde puede golpear el siguiente jugador según su tipo de golpe
+  function findContact(v, team, nextType, Rp) {
+    const s = { p: B.p.clone(), v: v.clone() };
+    const half = sgnOf(team), cat = catOf(nextType);
+    let bounces = 0, wall = false;
     const cands = [];
-    let steps = 0;
-    for (; steps < 480; steps++) {
-      const ev = physStep(sim);
-      const t = (steps + 1) * DT;
+    for (let k = 1; k <= 600; k++) {
+      const ev = physStep(s);
       if (ev) {
-        if (ev.type === 'floor') { if (ev.side !== team) break; sim.bounces++; if (sim.bounces >= 2) break; }
-        else if (ev.type === 'glass' || ev.type === 'mesh') { if (sim.bounces === 0) break; sim.wall = true; }
+        if (ev.type === 'floor') { if (ev.half !== half) return null; bounces++; if (bounces >= 2) break; }
+        else if (ev.type === 'glass' || ev.type === 'mesh') { if (bounces === 0) break; wall = true; }
         else if (ev.type === 'net' || ev.type === 'out') break;
       }
-      const onSide = team === 0 ? sim.p.x < -0.8 : sim.p.x > 0.8;
-      if (!onSide) continue;
-      const ax = Math.abs(sim.p.x), y = sim.p.y;
-      let kind = null;
-      if (sim.bounces === 0 && ax > 1.4 && ax < 6.8 && y > 0.55 && y < 1.7) kind = 'volley';
-      else if (sim.bounces === 0 && ax > 2 && ax < 8.8 && y > 2.0 && y < 2.75 && sim.v.y < 0) kind = 'overhead';
-      else if (sim.bounces === 1 && y > 0.4 && y < 1.35 && ax < 9.85) kind = 'ground';
-      if (kind) cands.push({ t, p: sim.p.clone(), kind, wall: sim.wall, steps: steps + 1 });
+      if (s.p.x * half < 0.6) continue;
+      const ax = Math.abs(s.p.x), y = s.p.y;
+      let ok = false;
+      if (cat === 'air') ok = bounces === 0 && ax > 2.5 && ax < 9.3 && y > 1.95 && y < 2.95 && s.v.y < 0;
+      else if (cat === 'volley') ok = bounces === 0 && ax > 1.3 && ax < 6.8 && y > 0.5 && y < 1.7;
+      else ok = bounces === 1 && y > 0.35 && y < 1.35 && ax < 9.8;
+      if (ok) cands.push({ t: k * DT, steps: k, p: s.p.clone(), wall });
     }
-    st.plan = null;
-    const teamPl = players.filter((p) => p.team === team);
-    const options = [];
-    cands.forEach((c) => {
-      teamPl.forEach((pl) => {
-        const d = Math.hypot(pl.pos.x - c.p.x, pl.pos.z - c.p.z);
-        const need = Math.max(0, d - 0.7) / pl.maxSpeed + 0.18;
-        if (need <= c.t) options.push({ c, pl, d });
-      });
+    if (!cands.length) return null;
+    const reach = (c) => Math.max(0, Math.hypot(Rp.pos.x - c.p.x, Rp.pos.z - c.p.z) - 0.6) / 6.2 + 0.2 <= c.t;
+    let pool = cands.filter(reach);
+    if (nextType === 'salida') { const w = pool.filter((c) => c.wall); if (w.length) pool = w; }
+    if (!pool.length) return Object.assign({ cheat: true }, cands[cands.length - 1]);
+    if (cat === 'ground') return pool[Math.floor(pool.length * rnd(0.15, 0.6))];
+    return pool[0];
+  }
+
+  /* --- ejecución del punto --- */
+  const PT = { rec: null, k: 0, phase: 'idle', until: 0, contact: null, resolve: null, steps: 0, endAt: 0 };
+  let simT = 0;
+  const modes = ['red', 'fondo'];
+
+  function place(p, x, z) { p.pos.set(x, 0, z); p.target.set(x, 0, z); p.vel.set(0, 0, 0); p.swing = null; p.active = false; p.boost = 1; }
+
+  function setupPoint(rec) {
+    flip = !!rec.flip;
+    const [st, si] = rec.server, [rt, ri] = rec.receiver;
+    const server = P[st][si], spart = P[st][1 - si];
+    const recv = P[rt][ri], rpart = P[rt][1 - ri];
+    const zs = (rec.even ? 1 : -1) * rightZ(st) * 2.3;
+    place(server, sgnOf(st) * 8.4, zs);
+    place(spart, sgnOf(st) * 3.2, -zs * 1.05);
+    place(recv, sgnOf(rt) * 8.7, -zs * 1.12);
+    place(rpart, sgnOf(rt) * 6.6, zs);
+    players.forEach((p) => { p.facing = sgnOf(p.team) < 0 ? 0 : Math.PI; });
+    modes[st] = 'red'; modes[rt] = 'fondo';
+    B.live = false; B.por3 = false; B.v.set(0, 0, 0);
+    trailPos.length = 0;
+  }
+  function toss(k) {
+    const sh = PT.rec.shots[k];
+    const sv = P[sh.t][sh.i];
+    B.p.set(sv.pos.x - sgnOf(sh.t) * 0.2, 0.95, sv.pos.z + rightZ(sh.t) * 0.45);
+    B.v.set(0, 0, 0); B.live = false;
+    PT.phase = 'toss'; PT.until = simT + 0.75; PT.k = k;
+    sv.swing = { t0: PT.until - 0.55 * 0.62, dur: 0.62, kind: 'forehand' };
+  }
+
+  function formation() {
+    players.forEach((p) => {
+      if (p.active) return;
+      const depth = modes[p.team] === 'red' ? 3.3 : 8.2;
+      let z = homeZ(p) + clamp(B.p.z * 0.3, -1, 1);
+      const mate = P[p.team][1 - p.k];
+      if (mate.active) z = clamp(mate.target.z * 0.35 + (homeZ(p) > 0 ? 1.8 : -1.8), -4, 4);
+      p.target.set(sgnOf(p.team) * depth, 0, clamp(z, -4.2, 4.2));
     });
-    if (!options.length) return;
-    const pick = (k) => options.filter((x) => x.c.kind === k);
-    const volleys = pick('volley'), smashes = pick('overhead'), grounds = pick('ground');
-    let ch = null;
-    if (volleys.length && R.chance(0.85)) ch = volleys[0];
-    else if (smashes.length && R.chance(0.85)) ch = smashes[Math.floor(smashes.length / 2)];
-    else if (grounds.length) {
-      const wall = grounds.filter((x) => x.c.wall);
-      const pool = wall.length && R.chance(0.6) ? wall : grounds;
-      ch = pool[Math.floor(pool.length * R.range(0.1, 0.6))];
-    } else ch = options[0];
-    // a veces no llega (bola ganadora)
-    if (ch.d > 3 && R.chance(0.12)) return;
-    const pl = ch.pl;
-    const rv = rightVec(team);
-    const fore = ch.c.kind === 'overhead' ? 1 : (ch.c.p.z - pl.pos.z) * rv > -0.2 ? 1 : -1;
-    const kind = ch.c.kind === 'overhead' ? 'overhead' : ch.c.kind === 'volley' ? (fore > 0 ? 'volley' : 'volley') : fore > 0 ? 'forehand' : 'backhand';
-    st.plan = { pl, steps: ch.c.steps, stepCount: 0, kind, swingKind: ch.c.kind === 'overhead' ? 'overhead' : fore > 0 ? 'forehand' : 'backhand', at: ch.c.p.clone(), fore };
-    const off = ch.c.kind === 'overhead' ? 0.25 : 0.62;
-    pl.target.set(ch.c.p.x - (team === 0 ? 0.35 : -0.35), 0, ch.c.p.z - rv * fore * off);
-    pl.swing = { t0: st.t + ch.c.t - 0.55 * 0.62, dur: 0.62, kind: st.plan.swingKind };
   }
 
-  function endPoint(winner, why) {
-    if (st.phase !== 'rally' && st.phase !== 'serve') return;
-    st.phase = 'end'; st.phaseT = 0; st.plan = null; st.excite = 1;
-    const l = 1 - winner;
-    const a = score.pts[winner], b = score.pts[l];
-    let gameWon = false;
-    if (a >= 3 && b >= 3 && score.golden) gameWon = true;
-    else if (a >= 3 && a > b) gameWon = true;
-    score.pts[winner]++;
-    if (gameWon) {
-      score.pts = [0, 0]; score.games[score.set][winner]++;
-      score.server = 1 - score.server; score.serveSide = 1;
-    } else score.serveSide = -score.serveSide;
-    emit('point', { winner, why, teamName: o.teams[winner].name, gameWon, shots: st.shots, last: st.lastShot });
-  }
-
-  function stepLogic() {
-    st.t += DT; st.phaseT += DT;
-    st.excite = Math.max(0, st.excite - DT * 0.5);
-    if (st.phase === 'idle') { if (st.phaseT > 0.4) startPoint(); return; }
-    if (st.phase === 'end') {
-      if (B.live) { const ev = physStep(B); if (ev && ev.type === 'out') B.live = false; }
-      players.forEach((p) => { p.target.set(p.team === 0 ? -6 : 6, 0, p.k === 0 ? 2 : -2); });
-      if (st.phaseT > 2.6) startPoint();
+  function hit(k) {
+    const rec = PT.rec, sh = rec.shots[k];
+    const hitter = P[sh.t][sh.i];
+    hitter.active = false;
+    modes[0] = sh.mode[0]; modes[1] = sh.mode[1];
+    const half = -sgnOf(sh.t);       // mitad rival
+    o.onShot(sh, k, rec);
+    B.live = true;
+    const next = rec.shots[k + 1];
+    if (sh.res === 'ok' && next && next.type !== 'saque') {
+      const Rp = P[next.t][next.i];
+      let plan = null;
+      for (let a = 0; a < 16 && !plan; a++) {
+        const { target, T } = targetFor(sh.type, catOf(next.type), half, Rp, a, Rp.pos.z);
+        const v = solve(B.p, target, T, true);
+        const c = findContact(v, next.t, next.type, Rp);
+        if (c) plan = { v, c };
+      }
+      if (!plan) { // sin solución limpia: bola profunda y el siguiente llega como pueda
+        const v = solve(B.p, new THREE.Vector3(half * 7.5, 0, Rp.pos.z), 1.0, true);
+        plan = { v, c: findContact(v, next.t, 'resto', Rp) || { steps: 120, t: 1, p: new THREE.Vector3(half * 8, 1, Rp.pos.z), cheat: true } };
+      }
+      B.v.copy(plan.v);
+      const c = plan.c;
+      const ov = catOf(next.type) === 'air';
+      const hand = ov ? 1 : ((c.p.z - Rp.pos.z) * rightZ(next.t) >= -0.3 ? 1 : -1);
+      Rp.active = true;
+      Rp.boost = c.cheat ? 1.8 : 1.15;
+      Rp.target.set(c.p.x + sgnOf(next.t) * (ov ? 0.3 : 0.25), 0, clamp(c.p.z - rightZ(next.t) * (ov ? 0.2 : 0.58) * hand, -4.8, 4.8));
+      Rp.swing = { t0: simT + c.t - 0.55 * 0.62, dur: 0.62, kind: ov ? 'overhead' : hand > 0 ? 'forehand' : 'backhand' };
+      PT.phase = 'flight'; PT.steps = 0; PT.contact = c; PT.k = k + 1;
       return;
     }
-    if (st.phase === 'serve') {
-      // bote previo al saque
-      if (st.phaseT < 0.55) { const k = st.phaseT / 0.55; B.p.y = 0.9 - Math.sin(k * Math.PI) * 0.0 + (k < 0.5 ? -k * 1.6 : -(1 - k) * 1.6); B.p.y = Math.max(BALL_R, B.p.y); return; }
-      B.p.y = 0.8; hitBall(B.hitter, 'serve'); st.phase = 'rally'; return;
-    }
-    // rally
-    if (st.plan) {
-      st.plan.stepCount++;
-      if (st.plan.stepCount >= st.plan.steps) {
-        const pl = st.plan.pl, k = st.plan.kind;
-        st.plan = null; hitBall(pl, k === 'forehand' || k === 'backhand' ? (k) : k);
-        return;
+    // golpe final: ganador, error o falta de saque
+    let v;
+    if (sh.res === 'winner') {
+      const opp = P[1 - sh.t];
+      const zs = [-4.2, 4.2, -2.8, 2.8].sort((a, b) => Math.min(...opp.map((p) => Math.abs(p.pos.z - b))) - Math.min(...opp.map((p) => Math.abs(p.pos.z - a))));
+      const z = zs[0];
+      const f = FLIGHT[sh.type] || [0.8, 1];
+      let x = sh.type === 'remate' ? rnd(5.5, 7.2) : sh.type === 'chiquita' ? rnd(2.4, 3.4) : sh.type === 'globo' ? 9.6 : sh.type === 'saque' ? rnd(5, 6.4) : rnd(6.5, 9.2);
+      v = solve(B.p, new THREE.Vector3(half * x, 0, sh.type === 'saque' ? Math.sign(-B.p.z || 1) * rnd(3.2, 4.2) : z), rnd(f[0], f[1]), true);
+      B.por3 = !!sh.por3;
+      // los rivales intentan llegar, pero no llegan
+      const land = new THREE.Vector3(half * x, 0, z);
+      opp.forEach((p) => { p.active = true; p.target.lerpVectors(p.pos, land, 0.55); });
+    } else {
+      const err = sh.res === 'falta' ? (R() < 0.5 ? 'red' : 'larga') : sh.err;
+      const z = clamp(B.p.z + rnd(-2, 2), -4, 4);
+      if (err === 'red') {
+        v = solve(B.p, new THREE.Vector3(half * rnd(3, 5), 0, z), 0.6, false);
+        const tn = (0 - B.p.x) / v.x;
+        for (let i = 0; i < 20; i++) { const yn = B.p.y + v.y * tn - 0.5 * G * tn * tn; if (yn < NET_H - 0.2) break; v.y -= 0.35; }
+      } else if (err === 'larga') {
+        v = solve(B.p, new THREE.Vector3(half * rnd(7.3, 8.6), 0, Math.sign(-B.p.z || 1) * rnd(1, 3.5)), 1.0, true);
+      } else if (sh.type === 'globo' || sh.type === 'remate') {
+        v = solve(B.p, new THREE.Vector3(half * rnd(13, 15), 0, z), sh.type === 'globo' ? 2.1 : 0.7, true);
+      } else if (R() < 0.5) {
+        v = solve(B.p, new THREE.Vector3(half * rnd(11.2, 12.5), 0, z), rnd(0.8, 1.0), true);
+      } else {
+        v = solve(B.p, new THREE.Vector3(half * rnd(4, 8), 0, Math.sign(z || 1) * 6.4), rnd(0.7, 0.9), true);
       }
     }
-    const ev = physStep(B);
-    if (!ev) return;
-    const hitTeam = B.hitter.team, recv = 1 - hitTeam;
-    if (ev.type === 'net') { emit('fx', { label: 'Red' }); }
-    if (ev.type === 'floor') {
-      if (ev.side === hitTeam) return endPoint(recv, B.bounces === 0 ? 'Error' : 'Error');
-      B.bounces++;
-      if (B.bounces >= 2) return endPoint(hitTeam, B.wallAfterBounce ? 'Ganador tras cristal' : 'Ganador');
-    }
-    if (ev.type === 'glass' || ev.type === 'mesh') {
-      if (ev.side === recv && B.bounces === 0) return endPoint(recv, 'Fuera');
-      if (B.bounces >= 1) { B.wallAfterBounce = true; emit('fx', { label: ev.type === 'glass' ? 'Cristal' : 'Malla' }); }
-    }
-    if (ev.type === 'out') {
-      if (B.bounces >= 1) return endPoint(hitTeam, 'Por 3');
-      return endPoint(recv, 'Fuera');
-    }
+    B.v.copy(v);
+    if (sh.res === 'falta') { PT.phase = 'fault'; PT.until = simT + 1.6; PT.k = k + 1; return; }
+    PT.phase = 'end'; PT.until = simT + 2.2;
   }
 
-  function formation(p) {
-    if (st.plan && st.plan.pl === p) return;
-    if (st.phase === 'serve' && st.phaseT < 0.6) return;
-    const sgn = p.team === 0 ? -1 : 1;
-    const depth = st.mode[p.team] === 'net' ? 3.3 : 8.2;
-    let z = (p.k === 0 ? 1 : -1) * 2.4 * rightVec(p.team) * -1;
-    z = -z;
-    // seguir la bola lateralmente
-    z += clamp(B.p.z * 0.35, -1.2, 1.2);
-    const partner = players.find((x) => x.team === p.team && x !== p);
-    if (st.plan && st.plan.pl === partner) { // cubrir el hueco del compañero
-      z = clamp(-partner.target.z * 0.6 + (partner.target.z > 0 ? -2.6 : 2.6) * 0.5, -4, 4);
+  function stepPoint() {
+    simT += DT;
+    if (PT.phase === 'idle' || PT.phase === 'done') return;
+    if (PT.phase === 'toss') {
+      const left = PT.until - simT;
+      const k = clamp(1 - left / 0.75, 0, 1);
+      B.p.y = k < 0.45 ? 0.95 - (k / 0.45) * 0.9 : 0.05 + ((k - 0.45) / 0.55) * 0.75;
+      if (left <= 0) { B.p.y = 0.8; hit(PT.k); }
+      return;
     }
-    p.target.set(sgn * depth, 0, clamp(z, -4.2, 4.2));
+    if (B.live) {
+      const ev = physStep(B);
+      if (ev && ev.type === 'floor' && B.por3 && PT.phase === 'end') { B.v.y = 12; B.v.z = Math.sign(B.p.z || 1) * 8; B.por3 = false; }
+      if (ev && ev.type === 'out') B.live = false;
+      if (ev && (ev.type === 'glass' || ev.type === 'mesh')) o.onFx(ev.type);
+    }
+    if (PT.phase === 'flight') {
+      PT.steps++;
+      if (PT.steps >= PT.contact.steps) hit(PT.k);
+      return;
+    }
+    if (PT.phase === 'fault' && simT >= PT.until) { toss(PT.k); return; }
+    if (PT.phase === 'end' && simT >= PT.until) finishPoint();
+  }
+  function finishPoint() {
+    PT.phase = 'done';
+    players.forEach((p) => { p.active = false; });
+    const r = PT.resolve; PT.resolve = null;
+    if (r) r();
   }
 
   function stepPlayers(dt) {
+    if (PT.phase !== 'idle' && PT.phase !== 'done') formation();
     players.forEach((p) => {
-      formation(p);
       const d = new THREE.Vector3().subVectors(p.target, p.pos); d.y = 0;
       const dist = d.length();
-      const want = dist > 0.05 ? d.multiplyScalar(Math.min(p.maxSpeed, dist * 4) / dist) : d.set(0, 0, 0);
-      p.vel.lerp(want, clamp(dt * 7, 0, 1));
+      const vmax = p.maxSpeed * p.boost;
+      const want = dist > 0.04 ? d.multiplyScalar(Math.min(vmax, dist * 4.5) / dist) : d.set(0, 0, 0);
+      p.vel.lerp(want, clamp(dt * 8, 0, 1));
       p.pos.addScaledVector(p.vel, dt);
-      p.pos.x = p.team === 0 ? clamp(p.pos.x, -9.75, -0.4) : clamp(p.pos.x, 0.4, 9.75);
-      p.pos.z = clamp(p.pos.z, -4.75, 4.75);
+      const h = sgnOf(p.team);
+      p.pos.x = h < 0 ? clamp(p.pos.x, -9.75, -0.4) : clamp(p.pos.x, 0.4, 9.75);
+      p.pos.z = clamp(p.pos.z, -4.8, 4.8);
       p.speedNow = p.vel.length();
       p.runPhase += dt * (4 + p.speedNow * 2.3);
-      const fwd = p.team === 0 ? 1 : -1;
-      p.lateralNow = lerp(p.lateralNow, clamp((p.vel.z * rightVec(p.team)) / 5, -1, 1), dt * 5);
-      // orientación: hacia la red, girando hacia la bola
+      p.lateralNow = lerp(p.lateralNow, clamp((p.vel.z * rightZ(p.team)) / 5, -1, 1), dt * 5);
+      const base = h < 0 ? 0 : Math.PI;
       const toBall = Math.atan2(-(B.p.z - p.pos.z), B.p.x - p.pos.x);
-      let base = p.team === 0 ? 0 : Math.PI;
       let dyaw = Math.atan2(Math.sin(toBall - base), Math.cos(toBall - base));
       dyaw = clamp(dyaw, -0.9, 0.9) * 0.6;
-      if (p.speedNow > 3 && Math.abs(p.vel.x) > Math.abs(p.vel.z)) { const runYaw = Math.atan2(-p.vel.z, p.vel.x); const dd = Math.atan2(Math.sin(runYaw - base), Math.cos(runYaw - base)); if (Math.abs(dd) > 2) dyaw = 0; }
-      p.facing = lerp(p.facing, base + dyaw, clamp(dt * 6, 0, 1));
+      const diff = Math.atan2(Math.sin(base + dyaw - p.facing), Math.cos(base + dyaw - p.facing));
+      p.facing += diff * clamp(dt * 6, 0, 1);
       p.body.root.position.copy(p.pos);
       p.body.root.rotation.y = p.facing;
-      void fwd;
     });
   }
 
   /* --- cámaras --- */
   const cams = {
-    tv: { pos: new THREE.Vector3(-16, 8.4, 0), look: new THREE.Vector3(2.2, 0.2, 0), fov: 40 },
+    tv: { pos: new THREE.Vector3(-17.5, 9.6, 0), look: new THREE.Vector3(1.4, 0, 0), fov: 40 },
     lateral: { pos: new THREE.Vector3(0, 11.5, 12.8), look: new THREE.Vector3(0, 0, 0.6), fov: 50 },
     fondo: { pos: new THREE.Vector3(-12.2, 2.7, -2.0), look: new THREE.Vector3(3, 0.9, 0.6), fov: 50 },
     cenital: { pos: new THREE.Vector3(0.01, 27, 0), look: new THREE.Vector3(0, 0, 0), fov: 40 }
@@ -751,48 +732,72 @@ export function createPadelMatch3D(container, opts = {}) {
     composer.addPass(new OutputPass());
   }
   function resize() {
-    const w = container.clientWidth, h = container.clientHeight;
+    const w = container.clientWidth || 1, h = container.clientHeight || 1;
     renderer.setSize(w, h); if (composer) composer.setSize(w, h);
     camera.aspect = w / h;
-    // en vertical abrimos el plano para que quepa la pista
-    const port = w / h < 1; cams.tv.fov = port ? 60 : 40; cams.tv.pos.set(port ? -13.5 : -16, port ? 12.5 : 8.4, 0); cams.tv.look.set(port ? 0.8 : 2.2, 0, 0);
+    const port = w / h < 1;
+    cams.tv.fov = port ? 60 : 40; cams.tv.pos.set(port ? -14.5 : -17.5, port ? 13.5 : 9.6, 0); cams.tv.look.set(port ? 0.4 : 1.4, 0, 0);
     camera.updateProjectionMatrix();
   }
   window.addEventListener('resize', resize); resize();
 
+  let excite = 0;
   function syncVisuals() {
     ball.position.copy(B.p);
     trailPos.unshift(B.p.clone()); if (trailPos.length > 40) trailPos.pop();
-    trail.forEach((m, i) => { const p = trailPos[i * 2 + 2]; m.visible = !!p && B.live; if (p) m.position.copy(p); });
-    players.forEach((p) => posePlayer(p, st.t));
-    updateCrowd(st.t, st.excite);
+    trail.forEach((m, i) => { const q = trailPos[i * 2 + 2]; m.visible = !!q && B.live; if (q) m.position.copy(q); });
+    players.forEach((p) => posePlayer(p, simT));
+    excite = Math.max(0, excite - 0.01);
+    updateCrowd(simT, excite);
   }
+  function draw() { if (composer) composer.render(); else renderer.render(scene, camera); }
 
-  let acc = 0, last = performance.now(), running = !o.manual;
+  let acc = 0, last = performance.now(), running = !o.manual, paused = false, speed = 1;
   function advance(sec) {
     acc += sec;
-    while (acc >= DT) {
-      stepLogic(); stepPlayers(DT); acc -= DT;
-    }
+    let guard = 0;
+    while (acc >= DT && guard++ < 2000) { stepPoint(); stepPlayers(DT); acc -= DT; }
   }
-  function render() { placeCamera(false); syncVisuals(); if (composer) composer.render(); else renderer.render(scene, camera); }
   function loop(now) {
     if (!running) return;
     const dt = Math.min(0.1, (now - last) / 1000); last = now;
-    advance(dt * (api.speed || 1)); render();
+    if (!paused && !document.hidden) { advance(dt * speed); placeCamera(false); syncVisuals(); draw(); }
     requestAnimationFrame(loop);
   }
   placeCamera(true);
   if (running) requestAnimationFrame(loop);
 
+  // pose inicial: los cuatro en su sitio
+  setupPoint({ server: [0, 0], receiver: [1, 0], even: true, flip: false, shots: [] });
+  syncVisuals(); draw();
+
   const api = {
-    speed: 1,
+    /* Reproduce un punto del motor. Devuelve una promesa que se cumple al terminar. */
+    playPoint(rec) {
+      return new Promise((resolve) => {
+        if (PT.resolve) PT.resolve();
+        setupPoint(rec);
+        PT.rec = rec; PT.resolve = resolve;
+        toss(0);
+        if (rec.key) excite = 0.6;
+      });
+    },
+    skipPoint() { if (PT.resolve) { B.live = false; finishPoint(); } },
+    celebrate() { excite = 1; },
+    setSpeed(s) { speed = s; },
+    setPaused(v) { paused = !!v; last = performance.now(); },
     setCamera(n) { if (cams[n]) { camName = n; placeCamera(true); } },
-    // modo captura: avanza sin tiempo real
-    step(sec) { advance(sec); placeCamera(true); syncVisuals(); if (composer) composer.render(); else renderer.render(scene, camera); },
-    waitFor(pred, maxSec = 30) { let s = 0; while (s < maxSec && !pred(st)) { advance(DT); s += DT; } placeCamera(true); syncVisuals(); if (composer) composer.render(); else renderer.render(scene, camera); return s; },
-    state: st, ball: B, score,
-    dispose() { running = false; renderer.dispose(); container.removeChild(renderer.domElement); }
+    // modo captura: avanza el tiempo a mano
+    step(sec) { advance(sec); placeCamera(true); syncVisuals(); draw(); },
+    tick(sec) { advance(sec); },
+    get phase() { return PT.phase; },
+    get shotIndex() { return PT.k; },
+    dispose() {
+      running = false;
+      window.removeEventListener('resize', resize);
+      renderer.dispose();
+      if (renderer.domElement.parentNode) renderer.domElement.parentNode.removeChild(renderer.domElement);
+    }
   };
   return api;
 }
