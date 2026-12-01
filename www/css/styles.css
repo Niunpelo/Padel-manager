@@ -516,3 +516,58 @@ body.in-live { overflow: hidden; }
   body { background: #e9e9e4; }
   #app { height: min(100dvh, 920px); margin-top: max(0px, calc((100dvh - 920px) / 2)); border-radius: 22px; box-shadow: 0 0 0 1px var(--line), 0 20px 60px rgba(0,0,0,.12); }
 }
+
+/* ============================================================
+   Menús aún más limpios: filas en bloques, menos cajas, más aire
+   ============================================================ */
+.topbar { border-bottom: 0; padding-bottom: 6px; }
+#view { padding-top: 10px; }
+
+/* barra inferior plana: todas las pestañas iguales */
+.tabbar { border-top: 1px solid var(--line); background: var(--bg); }
+.tab { color: var(--ink3); font-size: 10.5px; }
+.tab[aria-current="page"] { color: var(--ink); font-weight: 600; }
+.tab[aria-current="page"]::after { display: none; }
+.tab.main .ball { width: auto; height: auto; background: none; color: inherit; border-radius: 0; }
+.tab.main .ball svg { width: 22px; height: 22px; }
+.tab.main[aria-current="page"] .ball { background: none; color: var(--ink); }
+
+/* cabecera del capítulo sin caja */
+.hero, .story-hero { background: none; box-shadow: none; padding: 6px 0 2px; border-radius: 0; }
+.story-hero .ch-title { font-size: 30px; }
+
+/* cifras sin recuadro */
+.kpis, .summary-strip { background: none; box-shadow: none; border-radius: 0; padding: 0; margin-top: 18px; }
+.kpi { padding: 0 12px 0 0; }
+.kpi + .kpi { border-left: 0; padding-left: 12px; }
+.kpi b, .summary-strip b { font-size: 22px; }
+.summary-strip { margin: 4px 0 18px; }
+
+/* listas: un bloque con filas separadas por línea fina */
+.list { gap: 0; background: var(--card); border-radius: 16px; box-shadow: inset 0 0 0 1px var(--line); overflow: hidden; }
+.list > .ticket, .list > .rest-card, .list > .train-row { border-radius: 0; box-shadow: none; background: none; }
+.list > * + * { border-top: 1px solid var(--line); }
+.list > .ticket.sel { background: #f7f7f3; box-shadow: inset 3px 0 0 var(--ink); }
+.list > .ticket.dim { opacity: .45; }
+.ticket .ovr b { font-size: 22px; }
+.ticket .fatrow { margin-top: 2px; }
+.rest-card { background: none; box-shadow: none; }
+
+/* tarjetas sueltas sin borde, solo fondo */
+.court-card, .challenge, .rival, .trophy, .staff, .rule-card, .mp, .notes, .news, .pslot, .match, .effect, .wkline, .scout, .ach, .say, .tog, .facts, .goal {
+  box-shadow: none;
+}
+.court-card, .challenge, .rival, .rule-card, .mp, .notes, .news, .facts { border-radius: 16px; }
+.pslot.full, .match.mine, .goal { box-shadow: inset 0 0 0 1.5px var(--ink); }
+.matches { gap: 4px; }
+.area-pick button { box-shadow: inset 0 0 0 1px var(--line); }
+.seg { background: #ebebe6; }
+
+/* secciones con más aire */
+.sec { margin: 32px 0 10px; }
+.foot-links { margin-top: 36px; }
+.area-pick.sm button { grid-auto-flow: column; justify-content: center; align-items: center; gap: 6px; padding: 9px 2px; }
+.area-pick.sm small { display: none; }
+.area-pick.sm i { width: 15px; height: 15px; -webkit-mask-size: 13px; mask-size: 13px; }
+.train-row { gap: 8px; }
+.ticket .fatrow { font-size: 11px; }
