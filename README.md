@@ -12,7 +12,9 @@ Es una app web (HTML, CSS y JavaScript) empaquetada como app de Android con [Cap
 
 **Tu plantilla: seis jugadores.** Cada semana eliges torneo e inscribes hasta tres parejas. Cuanto más lejos llegan, más puntos y dinero.
 
-**El partido en directo.** Se ven todos los puntos en 3D, a velocidad x1, x2 o x4. Se juega a dos sets con punto de oro, tie-break a 7 y súper tie-break a 10 si hay empate a sets. Las pausas siguen el reglamento:
+**Tutorial.** Al crear el club, cinco pasos cortos enseñan lo básico. Se puede volver a ver desde *Ajustes*.
+
+**El partido en directo.** Se ven todos los puntos en 3D, a x2 por defecto (también x1 y x4). Se juega a dos sets con punto de oro, tie-break a 7 y súper tie-break a 10 si hay empate a sets. Las pausas siguen el reglamento:
 - cambio de lado en los juegos impares;
 - sin descanso tras el primer juego de cada set;
 - 90 segundos en los demás cambios de lado;
@@ -34,7 +36,7 @@ En los descansos también hay charla: motivar, calmar o hidratar y recuperar. Tu
 
 **Nadie es perfecto.** Cada jugador tiene un techo por golpe. Como mucho dos techos de élite (88 o más), y solo uno entre volea, víbora y remate: si uno lo es, los otros dos no pasan de 82. Además, la suma de techos está limitada.
 
-**Entrenamiento.** Cada semana eliges el golpe a trabajar y la carga (descanso, suave, normal o intensa). La carga intensa hace progresar más, pero cansa y aumenta el riesgo de lesión. Más adelante puedes contratar para cada jugador un entrenador personal (entrena mejor y se lesiona menos) y una nutricionista (se cansa menos y recupera antes).
+**Entrenamiento.** Cada semana eliges qué área entrena cada jugador (ataque, defensa, mente o físico) y la carga (descanso, suave, normal o intensa). Los puntos de la semana caen al azar entre los golpes de esa área, con más probabilidad donde queda margen hasta el techo. La carga intensa hace progresar más, pero cansa y aumenta el riesgo de lesión. Más adelante puedes contratar para cada jugador un entrenador personal (entrena mejor y se lesiona menos) y una nutricionista (se cansa menos y recupera antes).
 
 **Mercado y promesas.** En el mercado hay jugadores hechos. En promesas, chavales de 16 a 19 años con poco nivel y mucho techo.
 

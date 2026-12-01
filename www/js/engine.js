@@ -222,11 +222,21 @@
     p.train.focus = suggestFocus(p);
     return p;
   }
-  // el entrenamiento recomendado: lo que más margen tiene, ponderado por importancia
+  /* Áreas de entrenamiento: los puntos de la semana caen al azar en los golpes del área */
+  const AREAS = {
+    ataque: { name: 'Ataque', stats: ['saque', 'volea', 'bandeja', 'vibora', 'remate'], budget: 3.2, desc: 'Saque, volea, bandeja, víbora y remate.' },
+    defensa: { name: 'Defensa', stats: ['resto', 'globo', 'defensa'], budget: 2.4, desc: 'Resto, globo y defensa de pared.' },
+    mente: { name: 'Mente', stats: ['mente'], budget: 1.3, desc: 'Sangre fría en los puntos clave.' },
+    fisico: { name: 'Físico', stats: ['fisico'], budget: 1.3, desc: 'Aguante: se cansa menos.' }
+  };
+  const AREA_IDS = Object.keys(AREAS);
+  const areaOfStat = (s) => AREA_IDS.find((a) => AREAS[a].stats.includes(s)) || 'ataque';
+  // el área recomendada: la que más margen de mejora tiene, ponderada por importancia
   function suggestFocus(p) {
-    const score = (k) => (p.ceil[k] - p.stats[k]) * Math.sqrt(STAT_W[k]) + (p.ceil[k] >= 75 ? 3 : 0);
-    return STATS.slice().sort((a, b) => score(b) - score(a))[0];
+    const score = (a) => AREAS[a].stats.reduce((t, k) => t + Math.max(0, p.ceil[k] - p.stats[k]) * STAT_W[k], 0) / Math.sqrt(AREAS[a].stats.length);
+    return AREA_IDS.slice().sort((a, b) => score(b) - score(a))[0];
   }
+
 
   /* ---------- pistas ---------- */
   const CITIES = [
@@ -880,16 +890,24 @@
     const fatF = p.fatigue > 70 ? 0.5 : p.fatigue > 50 ? 0.8 : 1;
     const trainerF = p.staff && p.staff.trainer ? 1.3 : 1;
     const facF = 1 + 0.08 * (ctx.pistas || 0);
-    STATS.forEach((s) => {
-      const before = p.stats[s];
-      const room = p.ceil[s] - before;
-      if (room <= 0) return;
-      const main = s === p.train.focus ? 1.3 : 0.12;
-      const g = main * L.gain * ageF * fatF * trainerF * facF * (0.6 + rng() * 0.8) * clamp(room / 12, 0.15, 1.2);
-      p.stats[s] = Math.min(p.ceil[s], before + g);
-      const d = Math.floor(p.stats[s]) - Math.floor(before);
-      if (d > 0) gains[s] = d;
-    });
+    if (!AREAS[p.train.focus]) p.train.focus = areaOfStat(p.train.focus);
+    const area = AREAS[p.train.focus];
+    const before = {};
+    STATS.forEach((s) => { before[s] = p.stats[s]; });
+    let total = area.budget * L.gain * ageF * fatF * trainerF * facF * (0.7 + rng() * 0.6);
+    // se reparte en trozos de 0,25 entre los golpes del área, al azar y con más peso donde hay margen
+    for (let guard = 0; total > 0.001 && guard < 200; guard++) {
+      const open = area.stats.filter((k) => p.ceil[k] - p.stats[k] > 0.01);
+      if (!open.length) break;
+      const w = {}; open.forEach((k) => { w[k] = Math.min(12, p.ceil[k] - p.stats[k]) + 1; });
+      const k = rng.weighted(w);
+      const room = p.ceil[k] - p.stats[k];
+      const chunk = Math.min(0.25, total);
+      p.stats[k] = Math.min(p.ceil[k], p.stats[k] + chunk * clamp(room / 8, 0.35, 1));
+      total -= chunk;
+    }
+    STATS.forEach((s) => { const d = Math.round(p.stats[s]) - Math.round(before[s]); if (d > 0) gains[s] = d; });
+    p.lastGains = gains;
     const nutriF = p.staff && p.staff.nutri ? 0.7 : 1;
     p.fatigue = clamp(p.fatigue + (L.fat > 0 ? L.fat * nutriF : L.fat), 0, 100);
     const risk = injuryRisk(p, p.fatigue, p.train.load) * L.risk * 0.6;
@@ -1011,6 +1029,7 @@
     applyMatchToPlayers, injuryRisk, matchResultFrom,
     reward, makeDraw, makeAIPair, recordMatch, simulatePendingAI, roundComplete, advanceRound,
     setSens: (a, b, c, d, f) => { SENS_W = a; SENS_E = b; SENS_D = c; SENS_P = d; if (f != null) FORM = f; },
+    AREAS, AREA_IDS, areaOfStat,
     trainWeek, recoverWeek, ageUp, makeMarket, makeProspects, makeStartingSquad
   };
 });

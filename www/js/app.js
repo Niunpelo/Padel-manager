@@ -33,7 +33,11 @@
       const raw = localStorage.getItem(SAVE_KEY);
       if (!raw) return null;
       const s = JSON.parse(raw);
-      return s && s.v === 2 ? s : null;
+      if (!s || s.v !== 2) return null;
+      // partidas anteriores: entreno por áreas y velocidad x2
+      s.players.concat(s.market || [], s.prospects || []).forEach((p) => { if (p.train && !PM.AREAS[p.train.focus]) p.train.focus = PM.areaOfStat(p.train.focus); });
+      if (!s.settings.v3) { s.settings.v3 = true; if ((s.settings.speed || 1) === 1) s.settings.speed = 2; s.tutorial = true; }
+      return s;
     } catch (e) { return null; }
   }
 
@@ -78,7 +82,7 @@
       players: PM.makeStartingSquad(rng), market: [], prospects: [],
       story: { ch: 0, unlocked: {}, finished: false },
       best: [], offers: [], tournament: null, log: [], titles: 0,
-      settings: { quality: 'alta', speed: 1 }
+      settings: { quality: 'alta', speed: 2, v3: true }, tutorial: false
     };
     refreshMarket();
     S.offers = makeOffers();
@@ -297,7 +301,7 @@
     const teams = [A, B];
     teams[opp].inst = PM.aiInstructions(teams[opp], teams[me], T.t.court);
     const m = PM.createMatch(A, B, T.t.court, rng);
-    Object.assign(LV, { on: true, m, mi, me, opp, speed: S.settings.speed || 1, skip: false, simAll: false, g: null, mode: '3d', token: (LV.token || 0) + 1, cams: ['tv', 'lateral', 'fondo', 'cenital'], cam: 0 });
+    Object.assign(LV, { on: true, m, mi, me, opp, speed: S.settings.speed || 2, skip: false, simAll: false, g: null, mode: '3d', token: (LV.token || 0) + 1, cams: ['tv', 'lateral', 'fondo', 'cenital'], cam: 0 });
     const root = $('#live');
     root.innerHTML = liveShell();
     root.hidden = false;
@@ -435,6 +439,7 @@
     if (!c) return;
     const m = LV.m;
     if (c.kind !== 'view') PM.applyCoaching(m, LV.me, c.inst, c.talk);
+    if (c.kind === 'previa' && !S.firstMatch) { S.firstMatch = true; save(); }
     const entry = m.teams[LV.me].entry;
     if (entry) entry.inst = Object.assign({}, m.teams[LV.me].inst);
     $('#lv-coach').hidden = true;
@@ -468,6 +473,7 @@
       const rp = m.teams[opp].players;
       h += '<p class="muted small">Rivales: ' + rp.map((p) => esc(p.name) + ' (nivel ' + PM.overall(p) + ', fuerte en ' + PM.bestStats(p, 2).map((k) => LBL[k].toLowerCase()).join(' y ') + ')').join(' · ') + '.</p>';
     }
+    if (c.kind === 'previa' && !S.firstMatch) h += '<div class="hint"><b>Tu primer partido</b><span>Toca una opción para cambiar el plan. En cada descanso podrás volver a cambiarlo según cómo vaya.</span></div>';
     h += '<div class="cp-sec">Instrucciones</div>';
     PM.INSTR_IDS.forEach((k) => {
       const I = PM.INSTR[k], v = c.inst[k];
@@ -692,7 +698,7 @@
     return '<div class="stats">' + STATS.map((k) => {
       const v = p.stats[k], c = p.ceil[k];
       const w = (x) => Math.max(2, ((x - 20) / 79) * 100).toFixed(1);
-      return '<div class="stat' + (!o.market && p.train.focus === k ? ' focus' : '') + '"><span>' + LBL[k] + '</span><span class="bar"><i style="width:' + w(v) + '%"></i><em style="left:' + w(c) + '%"></em></span>' +
+      return '<div class="stat' + (!o.market && PM.AREAS[p.train.focus] && PM.AREAS[p.train.focus].stats.includes(k) ? ' focus' : '') + '"><span>' + LBL[k] + '</span><span class="bar"><i style="width:' + w(v) + '%"></i><em style="left:' + w(c) + '%"></em></span>' +
         '<span class="v">' + Math.round(v) + '<small class="cl' + (c >= PM.ELITE ? ' elite' : '') + '">/' + Math.round(c) + '</small></span></div>';
     }).join('') + '</div><p class="muted small" style="margin-top:6px">El número pequeño y la marca son el techo de cada golpe: hasta ahí puede llegar entrenando.</p>';
   }
@@ -727,9 +733,18 @@
     }
     return h;
   }
+  function areaButtons(p, cls) {
+    return '<div class="area-pick' + (cls ? ' ' + cls : '') + '">' + PM.AREA_IDS.map((k) => {
+      const A = PM.AREAS[k];
+      const room = A.stats.reduce((t, x) => t + Math.max(0, p.ceil[x] - p.stats[x]), 0);
+      return '<button data-a="focus" data-id="' + p.id + '" data-k="' + k + '" aria-pressed="' + (p.train.focus === k) + '"' + (p.injury ? ' disabled' : '') + '>' +
+        '<i class="ar-' + k + '"></i><b>' + A.name + '</b><small>' + (room < 1 ? 'En su techo' : '+' + Math.round(room) + ' de margen') + '</small></button>';
+    }).join('') + '</div>';
+  }
   function trainPicker(p) {
-    let h = '<p class="muted small">Golpe a trabajar esta semana:</p><div class="focus-pick">' +
-      STATS.map((k) => '<button data-a="focus" data-id="' + p.id + '" data-k="' + k + '" aria-pressed="' + (p.train.focus === k) + '"' + (p.stats[k] >= p.ceil[k] - 0.5 ? ' class="maxed"' : '') + '>' + LBL[k] + '</button>').join('') + '</div>';
+    const A = PM.AREAS[p.train.focus];
+    let h = '<p class="muted small">Qué entrena esta semana:</p>' + areaButtons(p) +
+      '<p class="tactic-desc">' + esc(A.desc) + ' Los puntos caen al azar entre estos golpes.</p>';
     h += '<p class="muted small" style="margin-top:10px">Carga:</p><div class="seg">' + Object.keys(PM.LOADS).map((k) =>
       '<button data-a="load" data-id="' + p.id + '" data-k="' + k + '" aria-pressed="' + (p.train.load === k) + '">' + PM.LOADS[k].name + '</button>').join('') + '</div>' +
       '<p class="tactic-desc">' + esc(PM.LOADS[p.train.load].desc) + ' Riesgo de lesión esta semana: ' + riskLabel(p) + '.</p>';
@@ -751,14 +766,14 @@
 
   /* ---------- entreno ---------- */
   function viewEntreno() {
-    let h = '<p class="muted small" style="margin-bottom:12px">Cada semana tus jugadores entrenan un golpe. Lo que más sube es el golpe elegido; los demás, un poco. Cuanto más cerca del techo, más cuesta.</p>';
+    let h = '<p class="muted small" style="margin-bottom:12px">Elige qué entrena cada jugador esta semana. Los puntos caen al azar entre los golpes de esa área, y cuesta más cuanto más cerca está del techo.</p>';
     h += '<div class="list">' + S.players.map((p) => {
-      const focusRoom = Math.max(0, p.ceil[p.train.focus] - p.stats[p.train.focus]);
+      const lg = p.lastGains && Object.keys(p.lastGains).length ? Object.keys(p.lastGains).map((k) => LBL[k] + ' +' + p.lastGains[k]).join(', ') : '';
       return '<div class="train-row"><div class="tr-h" data-a="player" data-id="' + p.id + '" role="button" tabindex="0"><span class="avatar" style="--av:' + ARCH_COLOR[p.arch] + '">' + esc(initials(p)) + '</span><div><b>' + esc(p.name) + '</b>' +
-        '<small>' + (p.injury ? 'Lesionado: ' + esc(p.injury.name.toLowerCase()) : '') + (p.injury ? '' : LBL[p.train.focus] + ' ' + Math.round(p.stats[p.train.focus]) + ' de ' + Math.round(p.ceil[p.train.focus]) + (focusRoom < 1 ? ' (en su techo)' : '')) + '</small></div>' +
+        '<small>' + (p.injury ? 'Lesionado: ' + esc(p.injury.name.toLowerCase()) + ', ' + p.injury.weeks + ' sem.' : lg ? 'Última semana: ' + esc(lg) : 'Nivel ' + PM.overall(p) + ' · techo ' + PM.ceiling(p)) + '</small></div>' +
         '<div class="mini">' + U.fatBar(p.fatigue) + '<small>' + Math.round(p.fatigue) + '%</small></div></div>' +
-        '<div class="tr-c"><select data-a="focus-sel" data-id="' + p.id + '" aria-label="Golpe a entrenar de ' + esc(p.name) + '"' + (p.injury ? ' disabled' : '') + '>' + STATS.map((k) => '<option value="' + k + '"' + (p.train.focus === k ? ' selected' : '') + '>' + LBL[k] + ' (' + Math.round(p.stats[k]) + '/' + Math.round(p.ceil[k]) + ')</option>').join('') + '</select>' +
-        '<div class="seg sm">' + Object.keys(PM.LOADS).map((k) => '<button data-a="load" data-id="' + p.id + '" data-k="' + k + '" aria-pressed="' + (p.train.load === k) + '"' + (p.injury ? ' disabled' : '') + '>' + PM.LOADS[k].name + '</button>').join('') + '</div></div></div>';
+        areaButtons(p, 'sm') +
+        '<div class="seg sm">' + Object.keys(PM.LOADS).map((k) => '<button data-a="load" data-id="' + p.id + '" data-k="' + k + '" aria-pressed="' + (p.train.load === k) + '"' + (p.injury ? ' disabled' : '') + '>' + PM.LOADS[k].name + '</button>').join('') + '</div></div>';
     }).join('') + '</div>';
     if (!unlocked('trainer')) h += '<div class="rule-card"><b>Más adelante</b><span>Al avanzar en la historia podrás contratar un entrenador personal y una nutricionista para cada jugador.</span></div>';
     return h;
@@ -869,7 +884,7 @@
       } else if (sum.rested) h += '<p class="muted" style="margin-top:8px">Semana de descanso. Todos recuperan.</p>';
       h += '<div class="facts"><div><b class="num">+' + money(sum.sponsor).replace(' €', '') + '</b><span>Patrocinio</span></div><div><b class="num">−' + money(sum.wages).replace(' €', '') + '</b><span>Sueldos</span></div><div><b class="num">' + (sum.staff ? '−' : '') + money(sum.staff).replace(' €', '') + '</b><span>Personal</span></div></div>';
       h += '<div class="sec">Entrenamiento</div>';
-      h += sum.gains.length ? '<ul class="news">' + sum.gains.map((x) => '<li><span class="w">' + esc(x.name.split(' ')[1] || x.name) + '</span><span class="pos">' + Object.keys(x.g).map((k) => LBL[k] + ' +' + x.g[k]).join(', ') + '</span></li>').join('') + '</ul>' : '<p class="muted small">Nadie ha subido un punto entero esta semana.</p>';
+      h += sum.gains.length ? '<ul class="news gains">' + sum.gains.map((x) => '<li><span class="w">' + esc(x.name.split(' ')[1] || x.name) + '</span><span class="pos">' + Object.keys(x.g).map((k) => LBL[k] + ' +' + x.g[k]).join(', ') + '</span></li>').join('') + '</ul>' : '<p class="muted small">Nadie ha subido un punto entero esta semana.</p>';
       if (sum.injuries.length) h += '<div class="sec">Lesiones</div>' + sum.injuries.map((x) => '<div class="alert">' + esc(x.name) + ': ' + esc(x.inj.name.toLowerCase()) + ', ' + x.inj.weeks + ' sem.</div>').join('');
       if (sum.healed.length) h += '<p class="muted small" style="margin-top:8px">Recuperados: ' + esc(sum.healed.join(', ')) + '.</p>';
       return h + '<div class="actions"><button class="btn block" data-a="close">Seguir</button></div>';
@@ -880,8 +895,43 @@
     return '<h2>Ajustes</h2><div class="sec">Partidos en directo</div>' +
       '<div class="seg">' + [['alta', 'Gráficos altos'], ['baja', 'Gráficos bajos'], ['texto', 'Solo texto']].map((x) => '<button data-a="quality" data-v="' + x[0] + '" aria-pressed="' + (q === x[0]) + '">' + x[1] + '</button>').join('') + '</div>' +
       '<p class="tactic-desc">Si el partido va a tirones en tu móvil, prueba «Gráficos bajos». «Solo texto» narra los puntos sin 3D.</p>' +
-      '<div class="sec">Velocidad inicial</div><div class="seg">' + [1, 2, 4].map((s) => '<button data-a="defspeed" data-v="' + s + '" aria-pressed="' + ((S.settings.speed || 1) === s) + '">x' + s + '</button>').join('') + '</div>' +
-      '<div class="actions"><button class="btn block" data-a="close">Hecho</button></div>';
+      '<div class="sec">Velocidad inicial</div><div class="seg">' + [1, 2, 4].map((s) => '<button data-a="defspeed" data-v="' + s + '" aria-pressed="' + ((S.settings.speed || 2) === s) + '">x' + s + '</button>').join('') + '</div>' +
+      '<div class="actions"><button class="btn ghost block" data-a="tutorial">Ver el tutorial otra vez</button><button class="btn block" data-a="close">Hecho</button></div>';
+  }
+
+  /* ---------- tutorial ---------- */
+  const TUTO = [
+    { tab: 'club', sel: '.story-hero', t: 'Tu objetivo', x: 'Esto es el modo historia. Cumple el objetivo del capítulo para avanzar y desbloquear novedades.' },
+    { tab: 'squad', sel: '#view .ticket', t: 'Tus seis jugadores', x: 'El número grande es su nivel. «Techo» es hasta dónde puede llegar entrenando. Toca a uno para ver su ficha.' },
+    { tab: 'entreno', sel: '#view .train-row', t: 'Entrenar', x: 'Elige ataque, defensa, mente o físico. Los puntos de la semana caen al azar entre los golpes de esa área.' },
+    { tab: 'torneo', sel: '.pairslots', t: 'Torneos', x: 'Toca dos jugadores para formar una pareja (mejor un drive y un revés) e inscríbete. Cuanto más lejos lleguen, más puntos.' },
+    { tab: 'club', sel: null, t: 'El banquillo', x: 'Los partidos se ven en directo. En cada descanso cambias el plan: globos, remates, voleas, saque e intensidad. Todo tiene premio y riesgo.' }
+  ];
+  function startTutorial(then) { ui.tuto = 0; ui.tutoThen = then || null; showTuto(); }
+  function showTuto() {
+    const st = TUTO[ui.tuto], el = $('#tuto');
+    ui.tab = st.tab; render();
+    const target = st.sel ? $(st.sel) : null;
+    if (target) target.scrollIntoView({ block: 'center' });
+    requestAnimationFrame(() => {
+      let ring = '', pos = 'mid';
+      if (target) {
+        const r = target.getBoundingClientRect(), pad = 6;
+        ring = '<div class="tt-ring" style="top:' + (r.top - pad) + 'px;left:' + (r.left - pad) + 'px;width:' + (r.width + pad * 2) + 'px;height:' + Math.min(r.height + pad * 2, window.innerHeight * 0.5) + 'px"></div>';
+        pos = r.top + r.height / 2 > window.innerHeight / 2 ? 'top' : 'bottom';
+      }
+      el.innerHTML = (ring || '<div class="tt-dim"></div>') +
+        '<div class="tt-card ' + pos + '"><div class="tt-step">' + (ui.tuto + 1) + ' de ' + TUTO.length + '</div><h3>' + esc(st.t) + '</h3><p>' + esc(st.x) + '</p>' +
+        '<div class="tt-act"><button class="link" data-a="tuto-skip">Saltar</button><button class="btn sm" data-a="tuto-next">' + (ui.tuto === TUTO.length - 1 ? '¡A jugar!' : 'Siguiente') + '</button></div></div>';
+      el.hidden = false;
+    });
+  }
+  function endTutorial() {
+    $('#tuto').hidden = true; $('#tuto').innerHTML = '';
+    S.tutorial = true; save();
+    ui.tab = 'club'; render();
+    const then = ui.tutoThen; ui.tutoThen = null;
+    if (then) then();
   }
 
   /* ---------- render ---------- */
@@ -905,6 +955,9 @@
     settings() { openSheet(settingsSheet); },
     quality(el) { S.settings.quality = el.dataset.v; save(); refreshSheet(); },
     defspeed(el) { S.settings.speed = +el.dataset.v; save(); refreshSheet(); },
+    'tuto-next'() { if (ui.tuto < TUTO.length - 1) { ui.tuto++; showTuto(); } else endTutorial(); },
+    'tuto-skip'() { endTutorial(); },
+    tutorial() { closeSheet(); setTimeout(() => startTutorial(), 320); },
     'goto-offer'(el) { ui.offer = +el.dataset.i; setTab('torneo'); },
     seg(el) {
       const k = el.dataset.k, v = el.dataset.v;
@@ -1000,7 +1053,6 @@
   });
   document.addEventListener('change', (ev) => {
     const el = ev.target;
-    if (el.dataset && el.dataset.a === 'focus-sel') { const p = getP(el.dataset.id); p.train.focus = el.value; save(); render({ keepScroll: true }); }
   });
   document.addEventListener('keydown', (ev) => {
     if ((ev.key === 'Enter' || ev.key === ' ') && ev.target.matches && ev.target.matches('[role="button"][data-a]')) { ev.preventDefault(); ev.target.click(); }
@@ -1011,14 +1063,14 @@
     const name = (ev.target.club.value || '').trim() || 'Club Pádel Barrio';
     newGame(name, ui.crest);
     render();
-    openSheet(storySheet(0, false));
+    startTutorial(() => openSheet(storySheet(0, false)));
   });
 
   function setupBackButton() {
     const C = window.Capacitor;
     if (!C || !C.Plugins || !C.Plugins.App) return;
     C.Plugins.App.addListener('backButton', () => {
-      if (LV.on) return;
+      if (LV.on || !$('#tuto').hidden) return;
       if (ui.sheetFn) { closeSheet(); return; }
       if (S && ui.tab !== 'club') { setTab('club'); return; }
       C.Plugins.App.exitApp();
@@ -1027,6 +1079,7 @@
 
   S = load();
   render();
+  if (S && !S.tutorial) startTutorial();
   setupBackButton();
   window.__pm = { get S() { return S; }, A, ui, LV };
 })();
