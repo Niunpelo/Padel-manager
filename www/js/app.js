@@ -872,7 +872,7 @@
       const A = PM.AREAS[k];
       const room = A.stats.reduce((t, x) => t + Math.max(0, p.ceil[x] - p.stats[x]), 0);
       return '<button data-a="focus" data-id="' + p.id + '" data-k="' + k + '" aria-pressed="' + (p.train.focus === k) + '"' + (p.injury ? ' disabled' : '') + '>' +
-        '<i class="ar-' + k + '"></i><b>' + A.name + '</b><small>' + (room < 1 ? 'En su techo' : '+' + Math.round(room) + ' de margen') + '</small></button>';
+        '<i class="ar-' + k + '"></i><b>' + A.name + '</b><small' + (room < 1 ? ' class="max"' : '') + '>' + (room < 1 ? 'En su techo' : '+' + Math.round(room) + '<span> de margen</span>') + '</small></button>';
     }).join('') + '</div>';
   }
   function trainPicker(p) {

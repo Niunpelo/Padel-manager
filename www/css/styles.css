@@ -566,8 +566,17 @@ body.in-live { overflow: hidden; }
 /* secciones con más aire */
 .sec { margin: 32px 0 10px; }
 .foot-links { margin-top: 36px; }
-.area-pick.sm button { grid-auto-flow: column; justify-content: center; align-items: center; gap: 6px; padding: 9px 2px; }
-.area-pick.sm small { display: none; }
+.area-pick.sm button { display: flex; flex-wrap: wrap; justify-content: center; align-items: center; gap: 1px 6px; padding: 8px 2px 7px; }
+.area-pick.sm small { flex-basis: 100%; text-align: center; font-size: 11px; font-weight: 600; color: var(--good); }
+.area-pick.sm button[aria-pressed="true"] small { color: var(--accent); }
 .area-pick.sm i { width: 15px; height: 15px; -webkit-mask-size: 13px; mask-size: 13px; }
 .train-row { gap: 8px; }
 .ticket .fatrow { font-size: 11px; }
+.area-pick.sm i { display: none; }
+.area-pick.sm b { font-size: 13.5px; }
+.area-pick.sm small { font-size: 10.5px; white-space: nowrap; letter-spacing: -0.01em; }
+.area-pick { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+.area-pick.sm small { white-space: normal; font-size: 12px; line-height: 1.15; }
+.area-pick.sm small span { display: block; font-size: 10.5px; font-weight: 500; color: var(--ink2); }
+.area-pick.sm button[aria-pressed="true"] small span { color: #b9bcb4; }
+.area-pick small.max, .area-pick.sm small.max { color: var(--ink3); font-weight: 500; }
