@@ -448,6 +448,9 @@ export function createPadelMatch3D(container, opts = {}) {
     onShot: () => {}, onFx: () => {}, manual: false
   }, opts);
   const R = rng(o.seed);
+  const V = Object.assign({ tier: 3, indoor: true, time: 'night', wind: 0 }, o.venue || {});
+  const outdoor = !V.indoor;
+  const SKY = { day: ['#7fb4ea', '#cfe3f5', 0xfff4e0, 3.2, [12, 22, 8]], sunset: ['#2b3a6b', '#f0a060', 0xffb070, 2.4, [-18, 7, 10]] };
 
   const renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
   renderer.setPixelRatio(o.pixelRatio);
@@ -458,8 +461,14 @@ export function createPadelMatch3D(container, opts = {}) {
   container.appendChild(renderer.domElement);
 
   const scene = new THREE.Scene();
-  scene.background = new THREE.Color(0x05070d);
-  scene.fog = new THREE.Fog(0x05070d, 30, 70);
+  if (outdoor) {
+    const sky = SKY[V.time === 'sunset' ? 'sunset' : 'day'];
+    scene.background = canvasTex(4, 256, (g, w, h) => { const gr = g.createLinearGradient(0, 0, 0, h); gr.addColorStop(0, sky[0]); gr.addColorStop(0.75, sky[1]); gr.addColorStop(1, sky[1]); g.fillStyle = gr; g.fillRect(0, 0, w, h); });
+    scene.fog = new THREE.Fog(new THREE.Color(sky[1]), 40, 110);
+  } else {
+    scene.background = new THREE.Color(0x05070d);
+    scene.fog = new THREE.Fog(0x05070d, 30, 70);
+  }
   const pmrem = new THREE.PMREMGenerator(renderer);
   scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
   scene.environmentIntensity = 0.32;
@@ -467,13 +476,13 @@ export function createPadelMatch3D(container, opts = {}) {
   const camera = new THREE.PerspectiveCamera(38, 1, 0.1, 200);
 
   /* --- suelo --- */
-  const arenaFloor = new THREE.Mesh(new THREE.PlaneGeometry(80, 60), new THREE.MeshStandardMaterial({ color: 0x1a2232, roughness: 0.9 }));
+  const arenaFloor = new THREE.Mesh(new THREE.PlaneGeometry(160, 120), new THREE.MeshStandardMaterial({ color: outdoor ? (V.time === 'sunset' ? 0x7a6f66 : 0x5f646a) : 0x1a2232, roughness: 0.95 }));
   arenaFloor.rotation.x = -Math.PI / 2; arenaFloor.position.y = -0.005; arenaFloor.receiveShadow = true; scene.add(arenaFloor);
   const detail0 = turfDetail();
-  const apron = new THREE.Mesh(new THREE.PlaneGeometry(24, 13.6), new THREE.MeshStandardMaterial({ map: turfTexture('#1b3f86'), roughness: 0.95, bumpMap: detail0, bumpScale: 1.2 }));
+  const apron = new THREE.Mesh(new THREE.PlaneGeometry(24, 13.6), new THREE.MeshStandardMaterial({ map: turfTexture(V.apron || (V.color ? '#1f5e3f' : '#1b3f86')), roughness: 0.95, bumpMap: detail0, bumpScale: 1.2 }));
   apron.rotation.x = -Math.PI / 2; apron.position.y = -0.002; apron.receiveShadow = true; scene.add(apron);
   const detail = turfDetail();
-  const court = new THREE.Mesh(new THREE.PlaneGeometry(20, 10), new THREE.MeshStandardMaterial({ map: turfTexture(o.court.color), roughness: 0.92, metalness: 0, bumpMap: detail, bumpScale: 1.4 }));
+  const court = new THREE.Mesh(new THREE.PlaneGeometry(20, 10), new THREE.MeshStandardMaterial({ map: turfTexture(V.color || o.court.color), roughness: 0.92, metalness: 0, bumpMap: detail, bumpScale: 1.4 }));
   court.rotation.x = -Math.PI / 2; court.receiveShadow = true; scene.add(court);
 
   /* --- cerramiento --- */
@@ -533,17 +542,69 @@ export function createPadelMatch3D(container, opts = {}) {
       const step = new THREE.Mesh(new THREE.BoxGeometry(len, 0.45, 0.85), standMat);
       step.position.set(0, 0.6 + r * 0.45 - 0.225 + 0.45, r * 0.85 + 0.42); step.receiveShadow = true; g.add(step);
       for (let x = -len / 2 + 0.3; x < len / 2 - 0.2; x += 0.55) {
-        if (R() < 0.12) continue;
+        if (R() > FILL) continue;
         crowd.push({ g, x: x + R.range(-0.08, 0.08), y: 1.05 + r * 0.45 + 0.45, z: r * 0.85 + 0.45 });
       }
     }
-    const led = new THREE.Mesh(new THREE.PlaneGeometry(len, 0.9), new THREE.MeshBasicMaterial({ map: ledTexture('PADEL MANAGER · MASTER FINAL', '#e4ef3a') }));
-    led.material.map.repeat.set(len / 20, 1); led.position.set(0, 0.45, -0.02); led.material.toneMapped = false; led.material.color.setScalar(1.15); g.add(led);
+    if (V.tier >= 1) {
+      const led = new THREE.Mesh(new THREE.PlaneGeometry(len, 0.9), new THREE.MeshBasicMaterial({ map: ledTexture('PADEL MANAGER · ' + ['OPEN', 'MÁSTER', 'GRAN PREMIO', 'MAJOR'][V.tier], '#e4ef3a') }));
+      led.material.map.repeat.set(len / 20, 1); led.position.set(0, 0.45, -0.02); led.material.toneMapped = false; led.material.color.setScalar(outdoor ? 1 : 1.15); g.add(led);
+    }
     return g;
   }
-  stand(0, 7.6, 30, 0, 9);
-  stand(0, -7.6, 30, Math.PI, 9);
-  stand(13.6, 0, 18, Math.PI / 2, 8);
+  // el club crece: de cuatro gradas de barrio a un estadio lleno
+  const ROWS = [2, 4, 7, 9][V.tier], FILL = [0.35, 0.6, 0.85, 0.94][V.tier];
+  stand(0, 7.6, V.tier === 0 ? 12 : 30, 0, ROWS);
+  if (V.tier >= 1) stand(0, -7.6, 30, Math.PI, ROWS);
+  if (V.tier >= 2) stand(13.6, 0, 18, Math.PI / 2, ROWS - 1);
+  if (outdoor) {
+    // alrededores: muro bajo, árboles y edificios lejanos
+    const wall = new THREE.MeshStandardMaterial({ color: 0xd9d4c8, roughness: 0.9 });
+    const trunk = new THREE.MeshStandardMaterial({ color: 0x6b5236, roughness: 0.9 });
+    const leaf = new THREE.MeshStandardMaterial({ color: V.time === 'sunset' ? 0x2f5a3a : 0x3f7a45, roughness: 0.85 });
+    for (let i = 0; i < 26; i++) {
+      const a = (i / 26) * Math.PI * 2, rr = 26 + R() * 8;
+      const x = Math.cos(a) * rr * 1.2, z = Math.sin(a) * rr * 0.8;
+      const h = 4 + R() * 4;
+      const tr = new THREE.Mesh(new THREE.CylinderGeometry(0.18, 0.26, h, 7), trunk); tr.position.set(x, h / 2, z); tr.castShadow = true; arena.add(tr);
+      const cr = new THREE.Mesh(new THREE.IcosahedronGeometry(1.6 + R(), 1), leaf); cr.position.set(x, h + 0.8, z); cr.scale.y = 0.8; cr.castShadow = true; arena.add(cr);
+    }
+    const bld = new THREE.MeshStandardMaterial({ color: V.time === 'sunset' ? 0x5a5260 : 0xcfd3da, roughness: 0.95 });
+    for (let i = 0; i < 14; i++) {
+      const a = (i / 14) * Math.PI * 2 + 0.2, rr = 60 + R() * 15;
+      const w = 6 + R() * 10, h = 6 + R() * 16;
+      const b = new THREE.Mesh(new THREE.BoxGeometry(w, h, w * 0.7), bld); b.position.set(Math.cos(a) * rr, h / 2, Math.sin(a) * rr); arena.add(b);
+    }
+    [[0, 12], [0, -12]].forEach(([x, z]) => { const mw = new THREE.Mesh(new THREE.BoxGeometry(40, 1.2, 0.3), wall); mw.position.set(x, 0.6, z); mw.receiveShadow = true; arena.add(mw); });
+  }
+  // banderas en las esquinas: se mueven con el viento
+  const flags = [];
+  if (outdoor) {
+    const pole = new THREE.MeshStandardMaterial({ color: 0xdddddd, metalness: 0.6, roughness: 0.4 });
+    const cloth = [0xe4ef3a, 0xffffff, 0x1e55c6, 0xd8262f];
+    [[-11.5, 6.8], [11.5, 6.8], [-11.5, -6.8], [11.5, -6.8]].forEach(([x, z], i) => {
+      const p = new THREE.Mesh(new THREE.CylinderGeometry(0.04, 0.05, 7, 8), pole); p.position.set(x, 3.5, z); arena.add(p);
+      const geo = new THREE.PlaneGeometry(1.4, 0.9, 12, 4); geo.translate(0.7, 0, 0);
+      const fl = new THREE.Mesh(geo, new THREE.MeshStandardMaterial({ color: cloth[i], side: THREE.DoubleSide, roughness: 0.8 }));
+      fl.position.set(x, 6.4, z); fl.castShadow = true; arena.add(fl);
+      flags.push({ mesh: fl, base: geo.attributes.position.array.slice(), ph: R() * 6 });
+    });
+  }
+  function updateFlags(t) {
+    const w = clamp(V.wind / 25, 0.08, 1.2);
+    flags.forEach((f) => {
+      const pos = f.mesh.geometry.attributes.position;
+      for (let i = 0; i < pos.count; i++) {
+        const bx = f.base[i * 3], by = f.base[i * 3 + 1];
+        const k = bx / 1.4;
+        pos.setZ(i, Math.sin(t * (3 + w * 5) + k * 5 + f.ph) * 0.22 * k * (0.4 + w));
+        pos.setX(i, bx * (0.55 + 0.45 * Math.min(1, w)));
+        pos.setY(i, by - (1 - Math.min(1, w)) * k * 0.5);
+      }
+      pos.needsUpdate = true;
+      f.mesh.rotation.y = 0.6;
+    });
+  }
   // público instanciado
   const bodyGeo = lathe([[0.07, 0.36], [0.17, 0.3], [0.19, 0.2], [0.17, 0.0], [0.16, -0.22]], 10);
   bodyGeo.scale(1, 1, 0.75);
@@ -580,7 +641,8 @@ export function createPadelMatch3D(container, opts = {}) {
   }
   arena.add(bodies, heads, hairs);
 
-  // techo con focos
+  // techo con focos (solo bajo techo)
+  if (!outdoor) {
   const lampMat = new THREE.MeshBasicMaterial({ color: 0xffffff }); lampMat.color.setScalar(6);
   const truss = new THREE.MeshStandardMaterial({ color: 0x0a0b0f, roughness: 0.7, metalness: 0.5 });
   [-1, 1].forEach((sz) => {
@@ -589,9 +651,22 @@ export function createPadelMatch3D(container, opts = {}) {
       const lamp = new THREE.Mesh(new THREE.BoxGeometry(1.0, 0.08, 0.5), lampMat); lamp.position.set(i * 4.6, 10.8, sz * 6.5); arena.add(lamp);
     }
   });
-  scene.add(new THREE.HemisphereLight(0xb8c8ff, 0x1a2030, 0.6));
+  }
   const spots = [];
-  [[-6, 6.5], [6, 6.5], [-6, -6.5], [6, -6.5]].forEach(([x, z], i) => {
+  if (outdoor) {
+    const sky = SKY[V.time === 'sunset' ? 'sunset' : 'day'];
+    scene.add(new THREE.HemisphereLight(V.time === 'sunset' ? 0xffc89a : 0xcfe3ff, 0x6a6458, V.time === 'sunset' ? 0.9 : 1.3));
+    const sun = new THREE.DirectionalLight(sky[2], sky[3]);
+    sun.position.set(...sky[4]); sun.target.position.set(0, 0, 0);
+    if (o.shadows) {
+      sun.castShadow = true; sun.shadow.mapSize.set(o.quality === 'high' ? 2048 : 1024, o.quality === 'high' ? 2048 : 1024);
+      const c = sun.shadow.camera; c.left = -14; c.right = 14; c.top = 10; c.bottom = -10; c.near = 1; c.far = 60;
+      sun.shadow.bias = -0.0005; sun.shadow.normalBias = 0.03;
+    }
+    scene.add(sun, sun.target);
+    renderer.toneMappingExposure = V.time === 'sunset' ? 1.0 : 0.78;
+  } else scene.add(new THREE.HemisphereLight(0xb8c8ff, 0x1a2030, 0.6));
+  (outdoor ? [] : [[-6, 6.5], [6, 6.5], [-6, -6.5], [6, -6.5]]).forEach(([x, z], i) => {
     const sp = new THREE.SpotLight(0xfff6ea, 125, 40, 0.62, 0.6, 1.6);
     sp.position.set(x, 10.8, z); sp.target.position.set(x * 0.45, 0, -z * 0.15);
     if (o.shadows && i < (o.quality === 'high' ? 4 : 2)) {
@@ -887,7 +962,7 @@ export function createPadelMatch3D(container, opts = {}) {
       const ev = physStep(B);
       if (ev && ev.type === 'floor' && B.por3 && PT.phase === 'end') { B.v.y = 12; B.v.z = Math.sign(B.p.z || 1) * 8; B.por3 = false; }
       if (ev && ev.type === 'out') B.live = false;
-      if (ev && (ev.type === 'glass' || ev.type === 'mesh')) o.onFx(ev.type);
+      if (ev && ev.type !== 'out') o.onFx(ev.type, Math.min(1, B.v.length() / 18));
     }
     if (PT.phase === 'flight') {
       PT.steps++;
@@ -986,6 +1061,7 @@ export function createPadelMatch3D(container, opts = {}) {
     players.forEach((p) => { if (p.body.skinned) poseSkinned(p, simT, manualDt != null ? manualDt : fdt); else posePlayer(p, simT); });
     excite = Math.max(0, excite - 0.01);
     updateCrowd(simT, excite);
+    if (flags.length) updateFlags(simT);
   }
   function draw() { if (composer) composer.render(); else renderer.render(scene, camera); }
 

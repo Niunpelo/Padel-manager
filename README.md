@@ -34,6 +34,22 @@ Es una app web (HTML, CSS y JavaScript) empaquetada como app de Android con [Cap
 
 En los descansos también hay charla: motivar, calmar o hidratar y recuperar. Tu ayudante te comenta lo que ve («Ruiz lleva 5 errores de volea…»).
 
+**Informe del rival y puntos débiles.** Cada jugador puede tener un punto débil oculto (sufre con los globos, resto flojo, se agobia con el ritmo…). Antes del partido tu ojeador te descubre uno; el resto se descubre jugando. Si tu plan ataca justo ese punto débil, el rival juega incómodo y falla más.
+
+**Qué ha funcionado.** En cada descanso ves los juegos, ganadores y errores desde el anterior, y qué tal ha ido cada instrucción que cambiaste. Al final del partido puedes ver la mejor jugada a cámara lenta.
+
+**Modo resumen.** Por defecto se ven en 3D solo los puntos importantes (punto de oro, bolas de break y de set, tie-breaks) y el resto pasa rápido en el marcador: un partido dura unos 5 minutos. En *Ajustes* se puede ver todo.
+
+**Sonido.** Golpes, botes, cristal, malla, red, público que aplaude según la importancia del punto, música suave en los menús y vibración en los momentos clave. Todo se genera por código, sin archivos de audio.
+
+**Carácter y moral.** Cada jugador tiene personalidad (líder, competidor, temperamental, tranquilo, ambicioso) y moral. Algunos piden aumento cuando ganan, otros se enfadan si no juegan, y otros clubs hacen ofertas por tus estrellas: tú decides.
+
+**Rivales de siempre.** Roldán y Salvatierra, del club de La Ribera, suben de nivel contigo y aparecen en tus cuadros. El juego lleva vuestro cara a cara.
+
+**El club crece.** Al principio juegas en pistas de barrio al aire libre (de día o al atardecer, con banderas que se mueven con el viento). En el Nacional, el Pro Tour y los Major, las gradas crecen hasta el estadio lleno. Puedes personalizar escudo y equipación, y los títulos van a la vitrina.
+
+**Reto semanal y logros.** Cada semana un reto con premio en dinero, y 17 logros para coleccionar.
+
 **Nadie es perfecto.** Cada jugador tiene un techo por golpe. Como mucho dos techos de élite (88 o más), y solo uno entre volea, víbora y remate: si uno lo es, los otros dos no pasan de 82. Además, la suma de techos está limitada.
 
 **Entrenamiento.** Cada semana eliges qué área entrena cada jugador (ataque, defensa, mente o físico) y la carga (descanso, suave, normal o intensa). Los puntos de la semana caen al azar entre los golpes de esa área, con más probabilidad donde queda margen hasta el techo. La carga intensa hace progresar más, pero cansa y aumenta el riesgo de lesión. Más adelante puedes contratar para cada jugador un entrenador personal (entrena mejor y se lesiona menos) y una nutricionista (se cansa menos y recupera antes).
@@ -73,6 +89,8 @@ www/                     el juego (lo que ve el móvil)
   js/data.js             escudos, equipaciones, personal y economía
   js/svg.js              iconos, escudo y radar de estadísticas
   js/app.js              pantallas, partido en directo, banquillo, guardado
+  js/career.js           rival, moral, eventos, reto semanal, logros y vitrina
+  js/audio.js            sonido y vibración (sintetizados)
   js/3d/match3d.js       pista 3D que reproduce los puntos del motor
   js/3d/vendor/          Three.js
 docs/capturas/           cómo se ve

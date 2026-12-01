@@ -5,7 +5,7 @@
    ============================================================ */
 (function () {
   'use strict';
-  const PM = window.PM, D = window.PM_DATA, U = window.PM_UI;
+  const PM = window.PM, D = window.PM_DATA, U = window.PM_UI, C = window.PM_CAREER, SND = window.PM_AUDIO;
   const STATS = PM.STATS, LBL = PM.STAT_LABEL;
   const esc = U.esc;
   const SAVE_KEY = 'padel-manager-v2';
@@ -20,6 +20,7 @@
   const num = (n) => String(Math.round(n)).replace(/\B(?=(\d{3})+(?!\d))/g, '.');
   const avg = (a) => (a.length ? a.reduce((s, x) => s + x, 0) / a.length : 0);
   const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+  const plural = (n, one, many) => n + ' ' + (n === 1 ? one : many);
 
   const ARCH_COLOR = { pegador: '#e8892b', redero: '#6b4fd8', muro: '#1e55c6', tactico: '#14a06f', fisico: '#d8262f', completo: '#52617f' };
   const STYLE_COLOR = { ataque: 'var(--amber)', defensa: 'var(--court)', mixto: 'var(--mint)' };
@@ -37,6 +38,8 @@
       // partidas anteriores: entreno por áreas y velocidad x2
       s.players.concat(s.market || [], s.prospects || []).forEach((p) => { if (p.train && !PM.AREAS[p.train.focus]) p.train.focus = PM.areaOfStat(p.train.focus); });
       if (!s.settings.v3) { s.settings.v3 = true; if ((s.settings.speed || 1) === 1) s.settings.speed = 2; s.tutorial = true; }
+      if (!s.settings.v4) { s.settings.v4 = true; Object.assign(s.settings, { watch: 'resumen', sound: true, music: true, haptics: true }); }
+      C.initCareer(s, rng);
       return s;
     } catch (e) { return null; }
   }
@@ -82,8 +85,9 @@
       players: PM.makeStartingSquad(rng), market: [], prospects: [],
       story: { ch: 0, unlocked: {}, finished: false },
       best: [], offers: [], tournament: null, log: [], titles: 0,
-      settings: { quality: 'alta', speed: 2, v3: true }, tutorial: false
+      settings: { quality: 'alta', speed: 2, v3: true, v4: true, watch: 'resumen', sound: true, music: true, haptics: true }, tutorial: false
     };
+    C.initCareer(S, rng);
     refreshMarket();
     S.offers = makeOffers();
     addLog(name + ' nace en un club de barrio. Seis jugadores y muchas ganas.');
@@ -112,7 +116,7 @@
     };
   }
   function mentor(lines) {
-    return '<div class="mentor"><span class="avatar" style="--av:#0c2760">PR</span><div><b>' + esc(PM.MENTOR.name) + '</b><small>' + esc(PM.MENTOR.role) + '</small></div></div>' +
+    return '<div class="mentor"><span class="avatar face-wrap">' + U.avatar({ name: 'Paco Robles', look: { hair: 1, hairCol: 4, skin: 1, beard: 1, brow: 1 } }, 46, '#121417') + '</span><div><b>' + esc(PM.MENTOR.name) + '</b><small>' + esc(PM.MENTOR.role) + '</small></div></div>' +
       lines.map((l) => '<p class="say">' + esc(l) + '</p>').join('');
   }
   function checkStory() {
@@ -150,6 +154,7 @@
     sum.gains.forEach((x) => addLog(x.name + ' mejora: ' + Object.keys(x.g).map((k) => LBL[k].toLowerCase() + ' +' + x.g[k]).join(', ') + '.'));
     sum.injuries.forEach((x) => addLog(x.name + ' se lesiona entrenando: ' + x.inj.name.toLowerCase() + ' (' + x.inj.weeks + ' sem.).'));
     sum.healed.forEach((n) => addLog(n + ' recibe el alta médica.'));
+    if (rested) C.afterRest(S);
     S.week++;
     if ((S.week - 1) % D.SEASON_WEEKS === 0) {
       S.season++;
@@ -160,6 +165,10 @@
     S.offers = makeOffers();
     ui.pairs = [[], [], []]; ui.offer = 0;
     checkStory();
+    sum.challenge = S.challenge && S.challenge.done ? S.challenge : null;
+    S.challenge = C.newChallenge(S, rng);
+    C.weekEvents(S, rng).forEach((e) => { const t = C.eventText(S, e); if (t) ui.queue.push(eventSheet(e, t)); });
+    C.checkAchievements(S).forEach((a) => ui.queue.push(achSheet(a)));
     save();
     return sum;
   }
@@ -179,7 +188,9 @@
     const fee = t.fee * pairs.length;
     S.money -= fee;
     const entries = pairs.map((pids, i) => ({ id: 'u' + i, pids: pids.slice(), name: pairName(pids), inst: PM.defaultInst() }));
-    S.tournament = { t, entries, draw: PM.makeDraw(rng, t.tier, entries), status: 'playing' };
+    const rival = rng() < 0.75 ? C.rivalPair(S, t.tier) : null;
+    S.tournament = { t, entries, draw: PM.makeDraw(rng, t.tier, entries, rival), status: 'playing' };
+    if (rival) addLog('Roldán / Salvatierra también juegan el ' + t.name + '.');
     addLog('Inscribís ' + pairs.length + (pairs.length === 1 ? ' pareja' : ' parejas') + ' en el ' + t.name + '. Inscripción: ' + money(fee) + '.');
     ui.round = 0;
     save();
@@ -188,7 +199,8 @@
     const T = S.tournament, d = T.draw;
     return d.rounds[d.round].map((mt, mi) => ({ mt, mi, A: d.pairs[mt.a], B: d.pairs[mt.b] })).filter((x) => x.A.isUser || x.B.isUser);
   }
-  function afterMatch(mi, m) {
+  function afterMatch(mi, m, o) {
+    o = o || {};
     const T = S.tournament;
     const inj = PM.applyMatchToPlayers(m, rng);
     inj.forEach((x) => { if (S.players.includes(x.p)) addLog(x.p.name + ' se lesiona en el partido: ' + x.inj.name.toLowerCase() + ' (' + x.inj.weeks + ' sem.).'); });
@@ -196,13 +208,20 @@
     const mt = T.draw.rounds[T.draw.round][mi];
     const A = T.draw.pairs[mt.a], B = T.draw.pairs[mt.b];
     [A, B].forEach((pr, i) => { if (pr.isUser) addLog(pr.name + (m.winner === i ? ' gana' : ' pierde') + ' en ' + PM.ROUND_NAMES[T.draw.round].toLowerCase() + ' (' + PM.scoreLine(m) + ').'); });
+    if (A.isUser !== B.isUser) {
+      const me = A.isUser ? 0 : 1, opp = me === 0 ? B : A;
+      const r = C.afterUserMatch(S, m, me, { live: !!o.live, round: T.draw.round, final: T.draw.round === 3, rival: !!opp.rival });
+      if (opp.rival) addLog((m.winner === me ? 'Victoria' : 'Derrota') + ' contra Roldán / Salvatierra. Cara a cara: ' + S.rival.h2h[0] + '-' + S.rival.h2h[1] + '.');
+      r.challenge.forEach((c) => { addLog('Reto semanal cumplido: +' + money(c.reward) + '.'); toast('Reto cumplido: +' + money(c.reward)); });
+      r.ach.forEach((a) => ui.queue.push(achSheet(a)));
+    }
     save();
   }
   function simulateUserMatch(mi) {
     const T = S.tournament, d = T.draw;
     const mt = d.rounds[d.round][mi];
     const A = teamOf(d.pairs[mt.a]), B = teamOf(d.pairs[mt.b]);
-    const m = PM.simulateMatch(A, B, T.t.court, rng, { autoCoachUser: true });
+    const m = PM.simulateMatch(A, B, T.t.court, rng, { autoCoachUser: true, round: d.round });
     afterMatch(mi, m);
     return m;
   }
@@ -237,6 +256,7 @@
     const tierBefore = tierNow();
     S.money += prize; S.points += pts;
     if (tierNow() > tierBefore) addLog('¡Ascenso! El club entra en el ' + PM.TIERS[tierNow()].name + '.');
+    C.afterTournament(S, T, res);
     const sum = { name: T.t.name, res: res.map((x) => ({ name: x.e.name, exit: x.exit, prize: x.r.prize, points: x.r.points })), prize, pts };
     S.tournament = null;
     return endWeek(false, sum);
@@ -254,7 +274,7 @@
   }
   const hex = (c) => parseInt(c.replace('#', ''), 16);
   function kitFor(team, isUser) {
-    if (isUser) return { shirt: hex(S.club.crest.a), trim: hex(S.club.crest.b), shorts: 0x0d1a38, racket: S.club.crest.b };
+    if (isUser) { const k = S.club.kit || {}; return { shirt: hex(k.shirt || S.club.crest.a), trim: hex(S.club.crest.b), shorts: hex(k.shorts || '#1b1d22'), racket: S.club.crest.b }; }
     const k = D.KITS[Math.abs(team.name.split('').reduce((s, c) => s + c.charCodeAt(0), 0)) % D.KITS.length];
     const same = k[0].toLowerCase() === S.club.crest.a.toLowerCase();
     const kk = same ? D.KITS[0] : k;
@@ -300,8 +320,12 @@
     const opp = 1 - me;
     const teams = [A, B];
     teams[opp].inst = PM.aiInstructions(teams[opp], teams[me], T.t.court);
-    const m = PM.createMatch(A, B, T.t.court, rng);
-    Object.assign(LV, { on: true, m, mi, me, opp, speed: S.settings.speed || 2, skip: false, simAll: false, g: null, mode: '3d', token: (LV.token || 0) + 1, cams: ['tv', 'lateral', 'fondo', 'cenital'], cam: 0 });
+    const m = PM.createMatch(A, B, T.t.court, rng, { round: d.round });
+    // el ojeador te trae un punto débil del rival antes de empezar
+    const wk = [0, 1].filter((i) => teams[opp].players[i].weak);
+    if (wk.length) m.revealed[opp][wk[Math.floor(rng() * wk.length)]] = true;
+    m.scouted = m.revealed[opp].slice();
+    Object.assign(LV, { best: null, rivalMatch: !!(d.pairs[mt.a].rival || d.pairs[mt.b].rival), on: true, m, mi, me, opp, speed: S.settings.speed || 2, skip: false, simAll: false, g: null, mode: '3d', token: (LV.token || 0) + 1, cams: ['tv', 'lateral', 'fondo', 'cenital'], cam: 0 });
     const root = $('#live');
     root.innerHTML = liveShell();
     root.hidden = false;
@@ -316,7 +340,8 @@
         LV.g = mod.createPadelMatch3D($('#lv-stage'), {
           teams: [0, 1].map((t) => ({ sides: teams[t].players.map((p) => p.side), kit: kitFor(teams[t], teams[t].isUser) })),
           quality: low ? 'low' : 'high', bloom: !low, shadows: true, pixelRatio: low ? 1 : Math.min(window.devicePixelRatio || 1, 2),
-          court: { color: '#2462c9' }, onShot: onShot, onFx: () => {}
+          court: { color: '#2462c9' }, onShot: onShot, onFx: (type, p) => SND.fx(type, p),
+          venue: { tier: T.t.tier, indoor: T.t.court.indoor, wind: T.t.court.wind, time: T.t.court.indoor ? 'night' : (T.t.id.charCodeAt(T.t.id.length - 1) % 2 ? 'sunset' : 'day'), color: T.t.tier === 0 ? '#2f8a57' : null }
         });
         LV.g.setSpeed(LV.speed);
       } catch (e) {
@@ -325,11 +350,15 @@
       }
     }
     if (LV.mode === 'texto') { $('#lv-feed').hidden = false; $('#lv-stage').classList.add('flat'); }
+    SND.music(false); SND.crowdStart(0.5 + T.t.tier * 0.25);
     await coachPanel('previa');
+    PM.markSnapshot(m);
     liveLoop(LV.token);
   }
 
+  const HIT_POWER = { remate: 1, vibora: 0.85, saque: 0.7, volea: 0.55, bandeja: 0.6, globo: 0.45, chiquita: 0.35, defensa: 0.6, salida: 0.7, resto: 0.6 };
   function onShot(sh, k, rec) {
+    if (sh.res !== 'falta' || sh.n) SND.hit(HIT_POWER[sh.type] || 0.6);
     const p = LV.m.teams[sh.t].players[sh.i];
     const el = $('#lv-shot');
     if (!el) return;
@@ -384,16 +413,31 @@
         drawHud();
         await coachPanel(m.pause.kind);
         if (token !== LV.token) return;
+        PM.markSnapshot(m);
         PM.resume(m);
+        LV.showNext = true;
         continue;
       }
       const before = snap(m);
       const rec = PM.playPoint(m);
       if (!rec) break;
+      trackBest(rec);
       if (LV.skip || LV.simAll) {
         if (++n % 6 === 0) { drawHud(); await sleep(0); }
         continue;
       }
+      // modo resumen: en 3D solo los puntos importantes; el resto pasa rápido en el marcador
+      const full = S.settings.watch === 'completo';
+      if (!full && !rec.key && !LV.showNext && m.points > 1) {
+        drawHud();
+        const evq = rec.events || [];
+        if (evq.includes('juego') && !evq.includes('set')) banner('Juego', m.teams[rec.winner].name, 900);
+        if (evq.includes('set')) banner('Set', m.teams[rec.winner].name, 1600);
+        if (evq.includes('partido')) break;
+        await sleep((evq.length ? 700 : 160) / LV.speed);
+        continue;
+      }
+      LV.showNext = false;
       drawHud(before);
       if (rec.key && !before.tb && before.pts[0] === '40' && before.pts[1] === '40') banner('Punto de oro', 'Quien gane este punto se lleva el juego', 1500);
       if (LV.g) await LV.g.playPoint(rec); else await textPoint(rec);
@@ -407,9 +451,20 @@
       if (ev.includes('supertb')) setTimeout(() => banner('Súper tie-break', 'A 10 puntos, diferencia de 2', 2200), 1400);
       else if (ev.includes('tiebreak')) setTimeout(() => banner('Tie-break', 'A 7 puntos', 1800), 1400);
       if (rec.winner === LV.me && LV.g) LV.g.celebrate();
+      const big = (rec.key ? 0.5 : 0) + (rec.shots.length > 8 ? 0.3 : 0) + (rec.winner === LV.me ? 0.2 : 0);
+      SND.applause(0.35 + big); SND.crowdLevel(0.6 + big);
+      if (rec.winner === LV.me && (ev.includes('set') || rec.key)) SND.haptic(ev.includes('set') ? 'big' : 'medium');
       await sleep(300 / LV.speed);
     }
     if (token === LV.token && m.done) finishLive();
+  }
+
+  // la mejor jugada del partido, para repetirla al final
+  function trackBest(rec) {
+    const last = rec.shots[rec.shots.length - 1];
+    if (last.res !== 'winner' || last.type === 'saque') return;
+    const score = rec.shots.length + 6 + (last.por3 ? 8 : 0) + (rec.key ? 5 : 0) + (last.type === 'remate' || last.type === 'vibora' ? 3 : 0) + (rec.winner === LV.me ? 2 : 0);
+    if (!LV.best || score > LV.best.score) LV.best = { rec, score };
   }
 
   /* --- el banquillo --- */
@@ -459,6 +514,35 @@
       '<div class="ft">' + U.fatBar(L.fat) + '<small>Cansancio ' + Math.round(L.fat) + '%</small></div>' +
       (bt ? '<div class="bt">' + bt + '</div>' : '') + '</div>';
   }
+  function scoutReport(m, opp) {
+    const rp = m.teams[opp].players;
+    let h = '<div class="cp-sec">Informe del rival</div>';
+    if (LV.rivalMatch) h += '<div class="hint"><b>Rivales de siempre</b><span>Roldán y Salvatierra, del ' + C.RIVAL.club + '. Cara a cara: ' + S.rival.h2h[0] + '-' + S.rival.h2h[1] + '.</span></div>';
+    h += rp.map((p, i) => {
+      const wk = PM.WEAKNESSES[p.weak];
+      const known = m.revealed[opp][i];
+      return '<div class="scout">' + U.avatar(p, 44) + '<div><b>' + esc(p.name) + '</b><small>Nivel ' + PM.overall(p) + ' · ' + (p.side === 'drive' ? 'drive' : 'revés') + ' · fuerte en ' + PM.bestStats(p, 2).map((k) => LBL[k].toLowerCase()).join(' y ') + '</small>' +
+        '<span class="wk' + (known && wk ? ' on' : '') + '">' + (known && wk ? 'Punto débil: ' + esc(wk.name.toLowerCase()) + ' · prueba «' + esc(wk.hint) + '»' : 'Punto débil: por descubrir durante el partido') + '</span></div></div>';
+    }).join('');
+    return h;
+  }
+  function weakList(m, opp) {
+    const rp = m.teams[opp].players;
+    const found = rp.map((p, i) => ({ p, i })).filter((x) => m.revealed[opp][x.i] && PM.WEAKNESSES[x.p.weak]);
+    if (!found.length) return '';
+    return '<div class="cp-sec">Puntos débiles descubiertos</div>' + found.map((x) => '<div class="wkline"><b>' + esc(x.p.last) + '</b><span>' + esc(PM.WEAKNESSES[x.p.weak].name) + ' · prueba «' + esc(PM.WEAKNESSES[x.p.weak].hint) + '»</span></div>').join('');
+  }
+  function effectCard(m, me) {
+    const d = PM.sinceLast(m, me);
+    if (!d) return '';
+    let h = '<div class="cp-sec">Desde el último descanso</div><div class="effect"><div><b class="num">' + d.games[0] + '-' + d.games[1] + '</b><small>juegos</small></div><div><b class="num up">' + d.all.w + '</b><small>ganadores</small></div><div><b class="num down">' + d.all.e + '</b><small>errores</small></div></div>';
+    d.changed.forEach((c) => {
+      const I = PM.INSTR[c.k];
+      const lvl = I.levels[c.level + 1];
+      h += '<div class="wkline"><b>' + I.name + ': ' + esc(lvl) + '</b><span>' + (c.k === 'ritmo' ? 'Golpes de todo tipo: ' : '') + plural(c.d.w, 'ganador', 'ganadores') + ' y ' + plural(c.d.e, 'error', 'errores') + ' con este plan.</span></div>';
+    });
+    return h;
+  }
   function renderCoach() {
     const c = LV.coach, m = LV.m, me = LV.me, opp = LV.opp;
     const title = { previa: 'Antes del partido', cambio: 'Descanso · cambio de lado', set: 'Descanso entre sets', view: 'Plan de juego' }[c.kind];
@@ -469,10 +553,9 @@
       h += '<div class="cp-sec">Tu pareja</div>' + [0, 1].map((i) => playerLine(m, me, i)).join('');
       h += '<div class="cp-sec">Rivales</div>' + [0, 1].map((i) => playerLine(m, opp, i)).join('');
       h += '<div class="tips"><b>Tu ayudante</b>' + PM.coachTips(m, me).map((t) => '<p>' + esc(t) + '</p>').join('') + '</div>';
-    } else {
-      const rp = m.teams[opp].players;
-      h += '<p class="muted small">Rivales: ' + rp.map((p) => esc(p.name) + ' (nivel ' + PM.overall(p) + ', fuerte en ' + PM.bestStats(p, 2).map((k) => LBL[k].toLowerCase()).join(' y ') + ')').join(' · ') + '.</p>';
-    }
+      h += weakList(m, opp);
+      h += effectCard(m, me);
+    } else h += scoutReport(m, opp);
     if (c.kind === 'previa' && !S.firstMatch) h += '<div class="hint"><b>Tu primer partido</b><span>Toca una opción para cambiar el plan. En cada descanso podrás volver a cambiarlo según cómo vaya.</span></div>';
     h += '<div class="cp-sec">Instrucciones</div>';
     PM.INSTR_IDS.forEach((k) => {
@@ -504,21 +587,24 @@
       '<div class="final num">' + m.sets.map((s) => '<span>' + s[0] + '-' + s[1] + (s.super ? '<small>STB</small>' : '') + '</span>').join('') + '</div>' +
       '<div class="cp-sec">Tu pareja</div>' + [0, 1].map((i) => playerLine(m, me, i)).join('') +
       '<div class="cp-sec">Rivales</div>' + [0, 1].map((i) => playerLine(m, 1 - me, i)).join('') +
-      '<div class="cp-foot"><button class="btn block" data-a="lv-close">Volver al cuadro</button></div></div>';
+      '<div class="cp-foot">' + (LV.g && LV.best ? '<button class="btn ghost block" data-a="lv-replay" style="margin-bottom:8px">Ver la mejor jugada</button>' : '') + '<button class="btn block" data-a="lv-close">Volver al cuadro</button></div></div>';
     const el = $('#lv-coach');
     el.innerHTML = h; el.hidden = false; el.scrollTop = 0;
     if (LV.g) { if (won) LV.g.celebrate(); setTimeout(() => LV.g && LV.g.setPaused(true), 1500); }
-    afterMatch(LV.mi, m);
+    if (won) { SND.win(); SND.applause(1.2, 3); SND.haptic('big'); } else SND.applause(0.5);
+    afterMatch(LV.mi, m, { live: true });
   }
   function closeLive() {
     LV.token++;
     LV.on = false;
     clearInterval(LV.timer);
     if (LV.g) { LV.g.dispose(); LV.g = null; }
+    SND.crowdStop(); SND.music(true);
     const root = $('#live');
     root.hidden = true; root.innerHTML = '';
     document.body.classList.remove('in-live');
     render();
+    if (ui.queue.length && !ui.sheetFn) openSheet(ui.queue.shift());
   }
 
   /* ---------- avisos y hojas ---------- */
@@ -562,6 +648,12 @@
 
   /* ---------- piezas de pantalla ---------- */
   function initials(p) { return (p.first.charAt(0) + p.last.charAt(0)).toUpperCase(); }
+  const myShirt = (p) => (S && S.players.includes(p) ? ((S.club.kit && S.club.kit.shirt) || S.club.crest.a) : '#d9dbd4');
+  function moraleDot(p) {
+    const m = p.morale == null ? 70 : p.morale;
+    return '<i class="mdot ' + (m >= 70 ? 'hi' : m >= 45 ? 'mid' : 'lo') + '" title="Moral ' + Math.round(m) + '"></i>';
+  }
+  function moraleLabel(m) { return m >= 80 ? 'Muy contento' : m >= 65 ? 'Contento' : m >= 45 ? 'Normal' : m >= 30 ? 'Descontento' : 'Muy descontento'; }
   function statusTag(p) {
     if (p.injury) return '<span class="tag bad">Lesionado ' + p.injury.weeks + ' sem.</span>';
     if (p.fatigue >= 70) return '<span class="tag bad">Agotado</span>';
@@ -573,7 +665,7 @@
     const act = o.action ? ' data-a="' + o.action + '" data-id="' + p.id + '" role="button" tabindex="0"' : '';
     const staff = (p.staff.trainer ? '<span class="tag">Entrenador</span>' : '') + (p.staff.nutri ? '<span class="tag">Nutrición</span>' : '');
     return '<div class="ticket' + (o.sel ? ' sel' : '') + (o.dim ? ' dim' : '') + '" style="--st:' + STYLE_COLOR[style] + '"' + act + '>' +
-      '<span class="avatar" style="--av:' + ARCH_COLOR[p.arch] + '">' + esc(initials(p)) + (o.badge ? '<em>' + o.badge + '</em>' : '') + '</span>' +
+      '<span class="avatar face-wrap">' + U.avatar(p, 46, myShirt(p)) + (o.badge ? '<em>' + o.badge + '</em>' : '') + (o.nofat ? '' : moraleDot(p)) + '</span>' +
       '<span><span class="nm">' + esc(p.name) + '</span>' +
       '<span class="sub"><span>' + p.age + ' años, ' + PM.ARCH[p.arch].name.toLowerCase() + '</span><span>' + U.sideIcon(p.side) + ' ' + (p.side === 'drive' ? 'drive' : 'revés') + '</span>' + statusTag(p) + staff + '</span></span>' +
       '<span class="ovr"><b class="num">' + PM.overall(p) + '</b><span>' + (o.extra || 'Techo ' + PM.ceiling(p)) + '</span></span>' +
@@ -676,10 +768,46 @@
         '<span class="ovr"><b class="num" style="font-size:22px">' + money(t.fee).replace(' €', '') + '</b><span>por pareja</span></span></button>').join('') +
         '<div class="rest-card">' + U.icon('moon') + '<div><b>Descansar esta semana</b><span>Sin torneo: todos recuperan mucho cansancio.</span></div><button class="btn sm ghost" data-a="rest-ask">Descansar</button></div></div>';
     }
+    const chg = S.challenge;
+    if (chg) h += '<div class="sec">Reto semanal</div><div class="challenge' + (chg.done ? ' done' : '') + '"><div><b>' + esc(chg.text) + '</b><span>' + (chg.done ? 'Cumplido' : chg.progress + ' de ' + chg.target) + ' · premio ' + money(chg.reward) + '</span></div><div class="ring" style="--p:' + Math.round(chg.progress / chg.target * 100) + '"></div></div>';
+    if (S.rival.met) h += '<div class="sec">Rivales de siempre</div><div class="rival"><div class="faces">' + C.rivalPair(S, tierNow()).players.map((p) => U.avatar(p, 40)).join('') + '</div><div><b>Roldán / Salvatierra</b><span>' + esc(C.RIVAL.club) + '</span></div><div class="h2h num">' + S.rival.h2h[0] + '<small>–</small>' + S.rival.h2h[1] + '</div></div>';
+    const tro = S.trophies.slice().reverse();
+    h += '<div class="sec">Vitrina<span class="right"><button class="link" data-a="logros">Logros ' + Object.keys(S.ach).length + '/' + C.ACH.length + '</button></span></div>';
+    h += tro.length ? '<div class="shelf">' + tro.slice(0, 8).map((t) => '<div class="trophy' + (t.exit === 4 ? ' gold' : '') + '">' + trophyIcon(t) + '<b>' + esc(t.name) + '</b><small>' + (t.exit === 4 ? 'Campeones' : 'Final') + ' · temp. ' + t.season + '</small></div>').join('') + '</div>'
+      : '<p class="muted small">Aquí irán vuestros títulos y finales.</p>';
     h += '<div class="sec">Noticias</div><ul class="news">' +
       S.log.slice(0, 8).map((l) => '<li><span class="w">Sem. ' + l.w + '</span><span>' + esc(l.t) + '</span></li>').join('') + '</ul>';
-    h += '<div class="foot-links"><button class="link" data-a="settings">Ajustes</button><button class="link" data-a="reset-ask">Empezar una partida nueva</button></div>';
+    h += '<div class="foot-links"><button class="link" data-a="custom">Personalizar el club</button><button class="link" data-a="settings">Ajustes</button><button class="link" data-a="reset-ask">Partida nueva</button></div>';
     return h;
+  }
+  function trophyIcon(t) {
+    const c = t.exit === 4 ? '#c9a227' : '#a7aaa3';
+    return '<svg viewBox="0 0 40 44" width="34" height="38" aria-hidden="true"><path d="M11 4h18v10a9 9 0 01-18 0z" fill="' + c + '"/><path d="M11 7H5v3a6 6 0 006 6M29 7h6v3a6 6 0 01-6 6" fill="none" stroke="' + c + '" stroke-width="2.5"/><path d="M18 23h4v8h-4z" fill="' + c + '"/><path d="M12 34h16v5H12z" fill="' + c + '"/></svg>';
+  }
+  function achSheet(a) {
+    return () => '<div class="ach-pop"><div class="medal">' + U.icon('trophy') + '</div><small>Logro conseguido</small><h2>' + esc(a.name) + '</h2><p class="muted">' + esc(a.desc) + '</p><div class="actions"><button class="btn block" data-a="close">Genial</button></div></div>';
+  }
+  function logrosSheet() {
+    return '<h2>Logros</h2><p class="muted small" style="margin-top:4px">' + Object.keys(S.ach).length + ' de ' + C.ACH.length + ' conseguidos.</p><div class="achs">' +
+      C.ACH.map((a) => '<div class="ach' + (S.ach[a.id] ? ' on' : '') + '"><i>' + (S.ach[a.id] ? '✓' : '') + '</i><div><b>' + esc(a.name) + '</b><span>' + esc(a.desc) + '</span></div></div>').join('') +
+      '</div><div class="actions"><button class="btn block" data-a="close">Cerrar</button></div>';
+  }
+  function eventSheet(e, t) {
+    return () => (ui.curEvent = e, '') + '<div class="event"><small>Esta semana</small><h2>' + esc(t.title) + '</h2>' + (getP(e.pid) ? '<div class="evp">' + U.avatar(getP(e.pid), 56, (S.club.kit && S.club.kit.shirt) || S.club.crest.a) + '</div>' : '') + '<p>' + esc(t.text) + '</p>' +
+      '<div class="actions">' + t.options.map((o, i) => '<button class="btn block' + (i ? ' ghost' : '') + '" data-a="ev" data-c="' + o[0] + '">' + esc(o[1]) + '</button>').join('') + '</div></div>';
+  }
+  const CREST_COLORS = [['#121417', '#c6f432'], ['#1e55c6', '#ffffff'], ['#14a06f', '#ffffff'], ['#e4572e', '#ffffff'], ['#6b4fd8', '#f3f3ef'], ['#f3f3ef', '#121417'], ['#c9a227', '#121417'], ['#0c2760', '#ddeb3b']];
+  const SHIRTS = ['#121417', '#f3f3ef', '#1e55c6', '#14a06f', '#e4572e', '#6b4fd8', '#c9a227', '#5aa9e6'];
+  const SHORTS = ['#1b1d22', '#f3f3ef', '#0c2760'];
+  function customSheet() {
+    const c = S.club.crest, k = S.club.kit || {};
+    const shirt = k.shirt || c.a, shorts = k.shorts || '#1b1d22';
+    return '<h2>Tu club</h2><div class="custom-prev">' + U.crest(S.club, 64) + '<div class="kitprev"><i style="background:' + shirt + '"></i><i style="background:' + shorts + '"></i></div></div>' +
+      '<div class="sec">Escudo</div><div class="swatches">' + CREST_COLORS.map((x, i) => '<button data-a="cust" data-k="crest" data-i="' + i + '" aria-pressed="' + (c.a === x[0] && c.b === x[1]) + '"><span style="background:' + x[0] + '"><em style="background:' + x[1] + '"></em></span></button>').join('') + '</div>' +
+      '<div class="seg" style="margin-top:10px">' + [['escudo', 'Escudo'], ['circulo', 'Círculo'], ['rombo', 'Rombo']].map((x) => '<button data-a="cust" data-k="shape" data-v="' + x[0] + '" aria-pressed="' + ((c.shape || 'escudo') === x[0]) + '">' + x[1] + '</button>').join('') + '</div>' +
+      '<div class="sec">Camiseta</div><div class="swatches">' + SHIRTS.map((x) => '<button data-a="cust" data-k="shirt" data-v="' + x + '" aria-pressed="' + (shirt === x) + '"><span style="background:' + x + '"></span></button>').join('') + '</div>' +
+      '<div class="sec">Pantalón</div><div class="swatches">' + SHORTS.map((x) => '<button data-a="cust" data-k="shorts" data-v="' + x + '" aria-pressed="' + (shorts === x) + '"><span style="background:' + x + '"></span></button>').join('') + '</div>' +
+      '<div class="actions"><button class="btn block" data-a="close">Hecho</button></div>';
   }
 
   /* ---------- plantilla ---------- */
@@ -705,13 +833,19 @@
 
   function playerSheet(p, o) {
     o = o || {};
-    let h = '<div class="head"><span class="avatar" style="--av:' + ARCH_COLOR[p.arch] + '">' + esc(initials(p)) + '</span>' +
+    let h = '<div class="head"><span class="avatar face-wrap">' + U.avatar(p, 56, myShirt(p)) + '</span>' +
       '<div><h2>' + esc(p.name) + '</h2><div class="muted small">' + p.age + ' años · ' + PM.ARCH[p.arch].name + ' · ' + (p.side === 'drive' ? 'drive' : 'revés') + '</div></div>' +
       '<div class="ovr"><b class="num">' + PM.overall(p) + '</b><span>Nivel</span></div></div>';
     if (p.injury) h += '<div class="alert">' + esc(p.injury.name) + ': ' + p.injury.weeks + (p.injury.weeks === 1 ? ' semana' : ' semanas') + ' de baja.</div>';
     h += U.radarSvg(p);
     h += '<div class="facts"><div><b class="num">' + PM.ceiling(p) + '</b><span>Techo medio</span></div><div><b class="num">' + Math.round(p.fatigue) + '%</b><span>Cansancio</span></div><div><b class="num">' + (p.points || 0) + '</b><span>Puntos</span></div></div>';
     h += '<div class="sec">Golpes</div>' + statRows(p, o);
+    const per = PM.PERSONAS[p.persona], wk = PM.WEAKNESSES[p.weak];
+    h += '<div class="sec">Carácter</div><div class="char">' +
+      (per ? '<div><span class="tag">' + esc(per.name) + '</span><span>' + esc(per.desc) + '</span></div>' : '') +
+      (!o.market ? '<div><span class="tag">Moral ' + Math.round(p.morale == null ? 70 : p.morale) + '</span><span>' + moraleLabel(p.morale == null ? 70 : p.morale) + '. Con la moral alta empieza los partidos con más confianza.</span></div>' : '') +
+      (wk ? '<div><span class="tag bad">' + esc(wk.name) + '</span><span>' + esc(wk.desc) + (o.market ? '' : ' Los rivales pueden descubrirlo.') + '</span></div>' : '<div><span class="tag good">Sin punto débil claro</span><span>No hay una forma fácil de atacarle.</span></div>') +
+      '</div>';
     h += '<div class="sec">Rasgos</div>';
     h += p.traits.length ? p.traits.map((id) => {
       const t = PM.TRAITS[id];
@@ -769,7 +903,7 @@
     let h = '<p class="muted small" style="margin-bottom:12px">Elige qué entrena cada jugador esta semana. Los puntos caen al azar entre los golpes de esa área, y cuesta más cuanto más cerca está del techo.</p>';
     h += '<div class="list">' + S.players.map((p) => {
       const lg = p.lastGains && Object.keys(p.lastGains).length ? Object.keys(p.lastGains).map((k) => LBL[k] + ' +' + p.lastGains[k]).join(', ') : '';
-      return '<div class="train-row"><div class="tr-h" data-a="player" data-id="' + p.id + '" role="button" tabindex="0"><span class="avatar" style="--av:' + ARCH_COLOR[p.arch] + '">' + esc(initials(p)) + '</span><div><b>' + esc(p.name) + '</b>' +
+      return '<div class="train-row"><div class="tr-h" data-a="player" data-id="' + p.id + '" role="button" tabindex="0"><span class="avatar face-wrap">' + U.avatar(p, 40, myShirt(p)) + '</span><div><b>' + esc(p.name) + '</b>' +
         '<small>' + (p.injury ? 'Lesionado: ' + esc(p.injury.name.toLowerCase()) + ', ' + p.injury.weeks + ' sem.' : lg ? 'Última semana: ' + esc(lg) : 'Nivel ' + PM.overall(p) + ' · techo ' + PM.ceiling(p)) + '</small></div>' +
         '<div class="mini">' + U.fatBar(p.fatigue) + '<small>' + Math.round(p.fatigue) + '%</small></div></div>' +
         areaButtons(p, 'sm') +
@@ -895,7 +1029,10 @@
     return '<h2>Ajustes</h2><div class="sec">Partidos en directo</div>' +
       '<div class="seg">' + [['alta', 'Gráficos altos'], ['baja', 'Gráficos bajos'], ['texto', 'Solo texto']].map((x) => '<button data-a="quality" data-v="' + x[0] + '" aria-pressed="' + (q === x[0]) + '">' + x[1] + '</button>').join('') + '</div>' +
       '<p class="tactic-desc">Si el partido va a tirones en tu móvil, prueba «Gráficos bajos». «Solo texto» narra los puntos sin 3D.</p>' +
+      '<div class="sec">Qué ver</div><div class="seg">' + [['resumen', 'Puntos clave'], ['completo', 'Todos los puntos']].map((x) => '<button data-a="setopt" data-k="watch" data-v="' + x[0] + '" aria-pressed="' + ((S.settings.watch || 'resumen') === x[0]) + '">' + x[1] + '</button>').join('') + '</div>' +
+      '<p class="tactic-desc">Con «Puntos clave» ves en 3D los puntos de oro, bolas de break y de set; el resto pasa rápido. Un partido dura unos 5 minutos.</p>' +
       '<div class="sec">Velocidad inicial</div><div class="seg">' + [1, 2, 4].map((s) => '<button data-a="defspeed" data-v="' + s + '" aria-pressed="' + ((S.settings.speed || 2) === s) + '">x' + s + '</button>').join('') + '</div>' +
+      '<div class="sec">Sonido</div><div class="toggles">' + [['sound', 'Efectos y público'], ['music', 'Música en los menús'], ['haptics', 'Vibración']].map((x) => '<button class="tog" data-a="setopt" data-k="' + x[0] + '" data-v="' + (S.settings[x[0]] === false ? 'on' : 'off') + '" aria-pressed="' + (S.settings[x[0]] !== false) + '"><span>' + x[1] + '</span><i></i></button>').join('') + '</div>' +
       '<div class="actions"><button class="btn ghost block" data-a="tutorial">Ver el tutorial otra vez</button><button class="btn block" data-a="close">Hecho</button></div>';
   }
 
@@ -1040,14 +1177,53 @@
     'lv-simall'() { LV.simAll = true; if (LV.g) LV.g.skipPoint(); if (LV.coach) closeCoach(); },
     'lv-plan'() { if (LV.coach) return; const keep = LV.g; coachPanel('view'); if (keep) keep.setPaused(false); },
     'lv-close'() { closeLive(); },
+    async 'lv-replay'() {
+      if (!LV.g || !LV.best) return;
+      const el = $('#lv-coach'); el.hidden = true;
+      LV.g.setPaused(false); LV.g.setSpeed(0.55); LV.g.setCamera('fondo');
+      banner('Repetición', 'La mejor jugada del partido', 2500);
+      await LV.g.playPoint(LV.best.rec);
+      LV.g.setSpeed(LV.speed); LV.g.setCamera(LV.cams[LV.cam]); LV.g.setPaused(true);
+      el.hidden = false;
+    },
+    ev(el) {
+      const e = ui.curEvent; if (!e) return;
+      const msg = C.applyEvent(S, e, el.dataset.c);
+      ui.curEvent = null; addLog(msg); save(); closeSheet(); render({ keepScroll: true }); if (msg) toast(msg);
+    },
+    logros() { openSheet(logrosSheet); },
+    custom() { openSheet(customSheet); },
+    cust(el) {
+      const k = el.dataset.k;
+      S.club.kit = S.club.kit || {};
+      if (k === 'crest') { const x = CREST_COLORS[+el.dataset.i]; S.club.crest = Object.assign({}, S.club.crest, { a: x[0], b: x[1] }); }
+      if (k === 'shape') S.club.crest = Object.assign({}, S.club.crest, { shape: el.dataset.v });
+      if (k === 'shirt' || k === 'shorts') S.club.kit[k] = el.dataset.v;
+      save(); refreshSheet(); renderTop();
+    },
+    setopt(el) {
+      const k = el.dataset.k, v = el.dataset.v;
+      S.settings[k] = v === 'on' ? true : v === 'off' ? false : v;
+      SND.set({ sound: S.settings.sound !== false, music: S.settings.music !== false, haptics: S.settings.haptics !== false });
+      if (k === 'music') SND.music(S.settings.music !== false && !LV.on);
+      save(); refreshSheet();
+    },
     'cp-inst'(el) { if (!LV.coach || LV.coach.kind === 'view') return; LV.coach.inst[el.dataset.k] = +el.dataset.v; renderCoach(); },
     'cp-talk'(el) { if (!LV.coach) return; LV.coach.talk = LV.coach.talk === el.dataset.k ? null : el.dataset.k; renderCoach(); },
     'cp-go'() { closeCoach(); }
   };
 
+  let audioReady = false;
+  document.addEventListener('pointerdown', () => {
+    if (audioReady) return;
+    audioReady = true;
+    SND.init();
+    if (S) { SND.set({ sound: S.settings.sound !== false, music: S.settings.music !== false, haptics: S.settings.haptics !== false }); SND.music(!LV.on && S.settings.music !== false); }
+  }, { capture: true });
   document.addEventListener('click', (ev) => {
     const el = ev.target.closest('[data-a]');
     if (!el || el.disabled) return;
+    if (audioReady && !LV.on) SND.tap();
     const fn = A[el.dataset.a];
     if (fn) { ev.preventDefault(); fn(el, ev); }
   });

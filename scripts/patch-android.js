@@ -54,8 +54,8 @@ console.log('  ' + copyDir(path.join(root, 'resources', 'android', 'res'), res) 
 
 console.log('2. Colores');
 patch('values/colors.xml', (s) => s
-  .replace(/(<color name="colorPrimary">)[^<]*/, '$1#0C2760')
-  .replace(/(<color name="colorPrimaryDark">)[^<]*/, '$1#0C2760'));
+  .replace(/(<color name="colorPrimary">)[^<]*/, '$1#121417')
+  .replace(/(<color name="colorPrimaryDark">)[^<]*/, '$1#121417'));
 patch('values/ic_launcher_background.xml', (s) => s.replace(/(<color name="ic_launcher_background">)[^<]*/, '$1#1E55C6'));
 
 console.log('3. Pantalla de carga');

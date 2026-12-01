@@ -27,10 +27,12 @@ window.PM_UI = (function () {
   function crest(club, size) {
     const c = club.crest || { a: '#1E55C6', b: '#DDEB3B' };
     const ini = (club.name || 'C').trim().charAt(0).toUpperCase();
-    return '<svg width="' + size + '" height="' + size + '" viewBox="0 0 48 52" aria-hidden="true">' +
-      '<path d="M24 2l19 7v15c0 12-8 20-19 26C13 44 5 36 5 24V9z" fill="' + c.a + '" stroke="#fff" stroke-width="2.5"/>' +
-      '<path d="M24 2v48" stroke="' + c.b + '" stroke-width="2" opacity=".55"/>' +
-      '<text x="24" y="33" text-anchor="middle" font-family="Arial Narrow, sans-serif-condensed, sans-serif" font-weight="800" font-style="italic" font-size="25" fill="' + c.b + '">' + esc(ini) + '</text></svg>';
+    const shape = c.shape || 'escudo';
+    const body = shape === 'circulo' ? '<circle cx="24" cy="26" r="21" fill="' + c.a + '"/>'
+      : shape === 'rombo' ? '<path d="M24 3l21 23-21 23L3 26z" fill="' + c.a + '"/>'
+        : '<path d="M24 3l18 6.5v14c0 11.5-7.5 19.5-18 25-10.5-5.5-18-13.5-18-25v-14z" fill="' + c.a + '"/>';
+    return '<svg width="' + size + '" height="' + size + '" viewBox="0 0 48 52" aria-hidden="true">' + body +
+      '<text x="24" y="33.5" text-anchor="middle" font-family="system-ui, -apple-system, Roboto, sans-serif" font-weight="700" font-size="20" fill="' + c.b + '">' + esc(ini) + '</text></svg>';
   }
   function esc(s) { return String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c])); }
 
@@ -102,13 +104,14 @@ window.PM_UI = (function () {
     const poly = (vals) => vals.map((v, i) => pt(i, v).map((n) => n.toFixed(1)).join(',')).join(' ');
     let s = '<svg class="radar" viewBox="-36 0 332 262" role="img" aria-label="Estadísticas de ' + esc(p.name) + '">';
     [40, 60, 80, 90].forEach((v) => {
-      s += '<polygon points="' + poly(S.map(() => v)) + '" fill="none" stroke="#c8d4e8" stroke-width="1.2"/>';
+      s += '<polygon points="' + poly(S.map(() => v)) + '" fill="none" stroke="#e4e4df" stroke-width="1.2"/>';
     });
     S.forEach((k, i) => {
       const e = pt(i, 90);
-      s += '<line x1="' + cx + '" y1="' + cy + '" x2="' + e[0].toFixed(1) + '" y2="' + e[1].toFixed(1) + '" stroke="#c8d4e8" stroke-width="1"/>';
+      s += '<line x1="' + cx + '" y1="' + cy + '" x2="' + e[0].toFixed(1) + '" y2="' + e[1].toFixed(1) + '" stroke="#e4e4df" stroke-width="1"/>';
     });
-    s += '<polygon points="' + poly(S.map((k) => p.stats[k])) + '" fill="#1e55c6" fill-opacity=".30" stroke="#1e55c6" stroke-width="2.4" stroke-linejoin="round"/>';
+    if (p.ceil) s += '<polygon points="' + poly(S.map((k) => p.ceil[k])) + '" fill="none" stroke="#a3a69e" stroke-width="1.2" stroke-dasharray="3 3" stroke-linejoin="round"/>';
+    s += '<polygon points="' + poly(S.map((k) => p.stats[k])) + '" fill="#121417" fill-opacity=".08" stroke="#121417" stroke-width="1.8" stroke-linejoin="round"/>';
     if (court) {
       const eff = PM.effStats(p, court, 0);
       s += '<polygon points="' + poly(S.map((k) => eff[k])) + '" fill="none" stroke="#b4c321" stroke-width="2.4" stroke-dasharray="5 4" stroke-linejoin="round"/>';
@@ -117,8 +120,8 @@ window.PM_UI = (function () {
       const a = ang(i), lx = cx + Math.cos(a) * (R + 24), ly = cy + Math.sin(a) * (R + 22);
       const anchor = Math.abs(Math.cos(a)) < 0.2 ? 'middle' : Math.cos(a) > 0 ? 'start' : 'end';
       const dx = anchor === 'start' ? -6 : anchor === 'end' ? 6 : 0;
-      s += '<text x="' + (lx + dx).toFixed(1) + '" y="' + (ly - 1).toFixed(1) + '" text-anchor="' + anchor + '" font-size="11.5" fill="#52617f">' + PM.STAT_LABEL[k] + '</text>' +
-        '<text x="' + (lx + dx).toFixed(1) + '" y="' + (ly + 14).toFixed(1) + '" text-anchor="' + anchor + '" font-size="16" font-weight="800" font-style="italic" fill="#0d1a36" font-family="Arial Narrow, sans-serif-condensed, sans-serif">' + Math.round(p.stats[k]) + '</text>';
+      s += '<text x="' + (lx + dx).toFixed(1) + '" y="' + (ly - 1).toFixed(1) + '" text-anchor="' + anchor + '" font-size="11" fill="#6e737a">' + PM.STAT_LABEL[k] + '</text>' +
+        '<text x="' + (lx + dx).toFixed(1) + '" y="' + (ly + 14).toFixed(1) + '" text-anchor="' + anchor + '" font-size="14" font-weight="650" fill="#121417" font-family="system-ui, -apple-system, Roboto, sans-serif">' + Math.round(p.stats[k]) + '</text>';
     });
     return s + '</svg>';
   }
@@ -129,5 +132,34 @@ window.PM_UI = (function () {
       '<rect x="6" y="6" width="88" height="188"/><path d="M6 40h88M6 160h88M50 40v120M6 100h88"/></g></svg>';
   }
 
-  return { icon, crest, esc, sideIcon, fatBar, fatClass, courtSvg, radarSvg, courtLines };
+  /* Retrato minimalista: cara, pelo, barba y camiseta */
+  const SKINS = ['#f2c9a8', '#e3b08a', '#c98f66', '#a8714d', '#7d5136'];
+  const HAIRS = ['#2a1e16', '#14110f', '#5b3b22', '#8a6a42', '#b9b2a8'];
+  function avatar(p, size, shirt) {
+    const L = p.look || { hair: (p.name || 'x').length % 6, hairCol: (p.name || 'x').charCodeAt(0) % 4, skin: (p.name || 'x').charCodeAt(1) % 5, beard: 0, brow: 0 };
+    const sk = SKINS[L.skin % SKINS.length], hc = HAIRS[L.hairCol % HAIRS.length];
+    const sh = shirt || '#d9dbd4';
+    let hair = '';
+    switch (L.hair % 6) {
+      case 0: hair = '<path d="M14 23c0-8 5-12 12-12s12 4 12 12c-2-4-6-6-12-6s-10 2-12 6z" fill="' + hc + '"/>'; break;
+      case 1: hair = '<path d="M15 21c1-6 5-9 11-9s10 3 11 9c-3-2-7-3-11-3s-8 1-11 3z" fill="' + hc + '" opacity=".85"/>'; break;
+      case 2: hair = '<path d="M13 24c-1-9 5-14 13-14 7 0 13 4 13 11-5-1-9-4-11-7-3 4-9 7-15 10z" fill="' + hc + '"/>'; break;
+      case 3: hair = '<g fill="' + hc + '"><circle cx="17" cy="17" r="4.5"/><circle cx="23" cy="13" r="4.5"/><circle cx="30" cy="13" r="4.5"/><circle cx="35" cy="18" r="4.5"/><circle cx="21" cy="19" r="3"/></g>'; break;
+      case 4: hair = ''; break;
+      default: hair = '<path d="M14 22c0-7 5-11 12-11s12 4 12 11l-2-3c-4 1-10 0-14-3-2 3-5 5-8 6z" fill="' + hc + '"/>';
+    }
+    const beard = L.beard === 1 ? '<path d="M17 30c2 6 5 8 9 8s7-2 9-8c-2 3-5 4-9 4s-7-1-9-4z" fill="' + hc + '" opacity=".85"/>' : L.beard === 2 ? '<path d="M22 33c2 1 6 1 8 0" stroke="' + hc + '" stroke-width="2" stroke-linecap="round"/>' : '';
+    const browY = L.brow === 1 ? 22.5 : 23.2;
+    return '<svg class="face" width="' + size + '" height="' + size + '" viewBox="0 0 52 52" aria-hidden="true">' +
+      '<path d="M8 52c1-9 8-13 18-13s17 4 18 13z" fill="' + sh + '"/>' +
+      '<rect x="22" y="33" width="8" height="7" rx="2" fill="' + sk + '"/>' +
+      '<ellipse cx="26" cy="25" rx="11" ry="12.5" fill="' + sk + '"/>' +
+      '<ellipse cx="14.8" cy="26" rx="1.8" ry="2.6" fill="' + sk + '"/><ellipse cx="37.2" cy="26" rx="1.8" ry="2.6" fill="' + sk + '"/>' +
+      hair + beard +
+      '<path d="M19.5 ' + browY + 'h4.5M28 ' + browY + 'h4.5" stroke="#2a221c" stroke-width="1.3" stroke-linecap="round" opacity=".7"/>' +
+      '<circle cx="21.8" cy="26" r="1.3" fill="#1d1916"/><circle cx="30.2" cy="26" r="1.3" fill="#1d1916"/>' +
+      '<path d="M23.5 32.2c1.6 1 3.4 1 5 0" stroke="#7a4a3a" stroke-width="1.2" fill="none" stroke-linecap="round"/></svg>';
+  }
+
+  return { icon, crest, esc, sideIcon, fatBar, fatClass, courtSvg, radarSvg, courtLines, avatar };
 })();

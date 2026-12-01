@@ -1,11 +1,11 @@
 /* Datos del club: escudos, equipaciones, personal y economía. Todos los nombres son inventados. */
 window.PM_DATA = {
   CRESTS: [
-    { id: 'azul', a: '#1E55C6', b: '#DDEB3B' },
-    { id: 'coral', a: '#E4572E', b: '#FFFFFF' },
-    { id: 'verde', a: '#14A06F', b: '#0C2760' },
-    { id: 'violeta', a: '#6B4FD8', b: '#DDEB3B' },
-    { id: 'negro', a: '#16213D', b: '#F0A21C' }
+    { id: 'tinta', a: '#121417', b: '#C6F432', shape: 'escudo' },
+    { id: 'azul', a: '#1E55C6', b: '#FFFFFF', shape: 'circulo' },
+    { id: 'verde', a: '#14A06F', b: '#FFFFFF', shape: 'escudo' },
+    { id: 'coral', a: '#E4572E', b: '#FFFFFF', shape: 'rombo' },
+    { id: 'claro', a: '#F3F3EF', b: '#121417', shape: 'circulo' }
   ],
   // equipaciones de los rivales (camiseta, detalle, pantalón)
   KITS: [

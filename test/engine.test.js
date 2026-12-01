@@ -150,6 +150,24 @@ t('el guion de cada punto es coherente para el 3D', () => {
   }
 });
 
+t('atacar el punto débil del rival da ventaja', () => {
+  const weakPair = (k, w) => ({ name: 'W', isUser: true, inst: I({}), players: [0, 1].map((i) => PM.makePlayer(PM.makeRng(k * 7 + i + 900), { ovr: 55, age: 26, arch: 'completo', side: i ? 'reves' : 'drive', traits: [], weak: w, persona: 'tranquilo' })) });
+  const base = winRate((k) => pair(55, C, k), (k) => weakPair(k, 'resto'), 300);
+  const hit = winRate((k) => pair(55, C, k, { saque: 1 }), (k) => weakPair(k, 'resto'), 300);
+  assert(hit > base + 0.05, 'resto flojo: ' + base + ' -> ' + hit);
+});
+
+t('el banquillo ve qué ha cambiado desde el último descanso', () => {
+  const m = PM.createMatch(pair(55, C, 1), pair(55, C, 2), PM.NEUTRAL, PM.makeRng(3));
+  PM.markSnapshot(m);
+  PM.applyCoaching(m, 0, I({ volea: 1 }), null);
+  while (!m.pause && !m.done) PM.playPoint(m);
+  PM.markSnapshot(m);
+  while (!m.done) { PM.playPoint(m); if (m.pause) break; }
+  const d = PM.sinceLast(m, 0);
+  assert(d && d.games.length === 2 && d.changed.some((c) => c.k === 'volea' && c.level === 1));
+});
+
 console.log('Torneos');
 
 t('un cuadro de 16 se juega entero y reparte premios', () => {

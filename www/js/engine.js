@@ -132,6 +132,24 @@
   };
   const TRAIT_IDS = Object.keys(TRAITS);
 
+  /* Puntos débiles ocultos: se descubren con el informe o durante el partido */
+  const WEAKNESSES = {
+    arriba: { name: 'Sufre con los globos', desc: 'Falla más por arriba: bandejas, víboras y remates.', hint: 'Más globos', counter: ['globo', 1], types: ['bandeja', 'vibora', 'remate'], mult: 2.3 },
+    pies: { name: 'Le cuesta la bola a los pies', desc: 'Falla más voleas cuando la bola le llega baja.', hint: 'Menos globos: bola baja', counter: ['globo', -1], types: ['volea'], mult: 2.0, cond: (c) => ['chiquita', 'defensa', 'salida', 'resto', 'volea'].includes(c.incoming) },
+    pared: { name: 'Defiende mal la pared', desc: 'Falla más las salidas de pared y bajadas.', hint: 'Buscar el por 3', counter: ['remate', 1], types: ['salida', 'defensa'], mult: 2.2 },
+    resto: { name: 'Resto flojo', desc: 'Falla más al restar.', hint: 'Arriesgar con el saque', counter: ['saque', 1], types: ['resto'], mult: 2.6 },
+    presion: { name: 'Se agobia con el ritmo', desc: 'Falla más si el rival juega a tope.', hint: 'Intensidad a tope', counter: ['ritmo', 1], types: null, mult: 1.0, cond: (c) => c.oppRitmo > 0 }
+  };
+  const WEAK_IDS = Object.keys(WEAKNESSES);
+  const PERSONAS = {
+    lider: { name: 'Líder', desc: 'Contagia confianza a su pareja al empezar.' },
+    competidor: { name: 'Competidor', desc: 'Crece en semifinales y finales.' },
+    temperamental: { name: 'Temperamental', desc: 'Se enfada si no juega y se frustra cuando falla.' },
+    tranquilo: { name: 'Tranquilo', desc: 'No se viene abajo cuando las cosas van mal.' },
+    ambicioso: { name: 'Ambicioso', desc: 'Cuando gana, pide más sueldo.' }
+  };
+  const PERSONA_IDS = Object.keys(PERSONAS);
+
   function rollTraits(rng, count) {
     const out = [];
     let tries = 0;
@@ -156,7 +174,7 @@
     const v = 900 + Math.pow(Math.max(0, o - 30), 2) * 11 + youth - oldPen;
     return Math.max(600, Math.round(v / 50) * 50);
   }
-  function wageOf(p) { return Math.max(50, Math.round(Math.pow(Math.max(0, overallF(p) - 25), 1.6) * 0.9 / 10) * 10); }
+  function wageOf(p) { return Math.max(50, Math.round(Math.pow(Math.max(0, overallF(p) - 25), 1.6) * 0.9 / 10) * 10) + (p.wageBonus || 0); }
   function styleOf(p) {
     const s = p.stats;
     const atk = (s.remate + s.vibora + s.volea + s.bandeja) / 4;
@@ -206,7 +224,7 @@
       STATS.forEach((s) => { stats[s] = clamp(stats[s] + d, 12, ceil[s]); });
     }
     STATS.forEach((s) => { stats[s] = Math.round(clamp(stats[s], 12, ceil[s]) * 10) / 10; });
-    const first = rng.pick(FIRST);
+    const first = o.first || rng.pick(FIRST);
     const last = o.last || rng.pick(LAST);
     const p = {
       id: uid(rng, 'p'), first, last, name: first + ' ' + last,
@@ -215,6 +233,9 @@
       fatigue: o.fatigue || 0,
       injury: null,
       traits: o.traits || rollTraits(rng, rng.chance(o.traitChance != null ? o.traitChance : 0.45) ? (rng.chance(0.25) ? 2 : 1) : 0),
+      weak: o.weak !== undefined ? o.weak : (rng.chance(0.75) ? rng.pick(WEAK_IDS) : null),
+      persona: o.persona || rng.pick(PERSONA_IDS), morale: 70, wageBonus: 0,
+      look: { hair: rng.int(0, 5), hairCol: rng.int(0, 4), skin: rng.int(0, 4), beard: rng.chance(0.35) ? rng.int(1, 2) : 0, brow: rng.int(0, 2) },
       train: { focus: null, load: 'normal' },
       staff: { trainer: false, nutri: false },
       points: 0, titles: 0, matches: 0, wins: 0
@@ -360,16 +381,19 @@
   /* team: { name, players:[p,p], inst, isUser } */
   function createMatch(A, B, court, rng, o) {
     o = o || {};
-    const live = [A, B].map((T) => T.players.map((p) => ({
-      fat: p.fatigue, conf: 0, rhythm: 0,
-      st: { shots: 0, winners: 0, errors: 0, byType: {} }
-    })));
+    const live = [A, B].map((T) => T.players.map((p, i) => {
+      const mate = T.players[1 - i];
+      let conf = clamp(((p.morale != null ? p.morale : 70) - 65) / 8, -3, 3);
+      if (mate && mate.persona === 'lider') conf += 1;
+      if (p.persona === 'competidor' && (o.round || 0) >= 2) conf += 2;
+      return { fat: p.fatigue, conf, rhythm: 0, weakErr: 0, st: { shots: 0, winners: 0, errors: 0, byType: {} } };
+    }));
     const m = {
       teams: [A, B], court, rng, live,
       sets: [], games: [0, 0], pts: [0, 0], tb: null, // tb: null | 'tb' | 'super'
       serveTeam: rng() < 0.5 ? 0 : 1, nextIdx: [0, 0], curServer: null, tbPoints: 0,
       flip: false, pause: null, done: false, winner: null,
-      calm: [0, 0], points: 0, history: [], fast: !!o.fast,
+      calm: [0, 0], points: 0, history: [], fast: !!o.fast, revealed: [[false, false], [false, false]], snaps: [],
       form: [rng.gauss() * FORM, rng.gauss() * FORM],
       golden: o.golden !== false
     };
@@ -398,7 +422,7 @@
     return (effStats(p, m.court, 0).mente - 60) * 0.18 + traitClutch(p);
   }
 
-  function shotOdds(m, team, idx, type, pressure) {
+  function shotOdds(m, team, idx, type, pressure, incoming) {
     const T = m.teams[team], ins = T.inst || defaultInst();
     const stat = SHOT_STAT[type];
     const q = effQ(m, team, idx, stat) + clutchMod(m, team, idx);
@@ -427,10 +451,15 @@
     if (ins.ritmo > 0) { w *= 1.16; e *= 1.03; }
     if (ins.ritmo < 0) { w *= 0.88; e *= 0.94; }
     if (m.calm[team] > 0) e *= 0.85;
+    let weak = false;
+    const wk = WEAKNESSES[m.teams[team].players[idx].weak];
+    if (wk && (!wk.types || wk.types.includes(type)) && (!wk.cond || wk.cond({ incoming, oppRitmo: (m.teams[1 - team].inst || defaultInst()).ritmo }))) { e *= wk.mult; w *= 0.8; weak = true; }
+    // si el rival ataca justo su punto débil, juega incómodo y falla más en todo
+    if (wk && (m.teams[1 - team].inst || defaultInst())[wk.counter[0]] === wk.counter[1]) { e *= 1.15; w *= 0.92; if (!weak && m.rng() < 0.5) weak = true; }
     if (m.key) { const nerves = clutchMod(m, team, idx); e *= Math.exp(-nerves / 20); }
     w = clamp(w, 0.003, 0.7); e = clamp(e, 0.004, 0.6);
     if (w + e > 0.9) { const k = 0.9 / (w + e); w *= k; e *= k; }
-    return { w, e, q, dq };
+    return { w, e, q, dq, weak };
   }
 
   function fatRate(m, team, idx) {
@@ -460,6 +489,9 @@
   }
   function confDelta(m, team, idx, d) {
     const L = m.live[team][idx];
+    const per = m.teams[team].players[idx].persona;
+    if (d < 0 && per === 'tranquilo') d *= 0.5;
+    if (d < 0 && per === 'temperamental') d *= 1.4;
     L.conf = clamp(L.conf + d, -6, 6);
   }
 
@@ -545,7 +577,7 @@
           type = rng.weighted(wts);
           if (type === 'defensa' && (hard || rng() < 0.3)) type = 'salida';
         }
-        const odds = shotOdds(m, team, idx, type, pressure);
+        const odds = shotOdds(m, team, idx, type, pressure, incoming);
         addFat(m, team, idx, FAT_SHOT[type]);
         if ((type === 'remate' || type === 'vibora') && ti.remate > 0) addFat(m, team, idx, 0.03);
         // ritmo del jugador al que cargan el juego
@@ -557,6 +589,7 @@
           const errKind = type === 'globo' || type === 'remate' || type === 'vibora' ? (rng() < 0.55 ? 'fuera' : 'red') : (rng() < 0.5 ? 'red' : 'fuera');
           shots.push({ t: team, i: idx, type, res: 'error', err: errKind, mode: mode.slice(), retreat });
           stat(m, team, idx, type, 'error');
+          if (odds.weak) m.live[team][idx].weakErr++;
           winner = 1 - team;
           endText = 'Error de ' + SHOT_LABEL[type] + ' de ' + shooter.last + (errKind === 'red' ? ' (a la red)' : ' (fuera)');
           confDelta(m, team, idx, m.key ? -0.9 : -0.5);
@@ -597,9 +630,13 @@
         team = 1 - team;
         idx = pickHitter(m, team);
       }
-      if (winner == null) { // peloteo eterno: alguien acaba fallando
-        winner = 1 - team; endText = 'Error tras un peloteo larguísimo';
+      if (winner == null) { // peloteo eterno: quien golpea acaba fallando
+        const type = mode[team] === 'red' ? 'volea' : 'defensa';
+        shots.push({ t: team, i: idx, type, res: 'error', err: 'red', mode: mode.slice() });
+        stat(m, team, idx, type, 'error');
+        winner = 1 - team; endText = 'Error de ' + SHOT_LABEL[type] + ' de ' + m.teams[team].players[idx].last + ' tras un peloteo larguísimo';
       }
+
     }
     // cansancio de fondo por punto
     [0, 1].forEach((t) => [0, 1].forEach((i) => addFat(m, t, i, 0.025)));
@@ -679,6 +716,29 @@
   }
 
   /* El banquillo da indicaciones en las pausas */
+  function snapshot(m) {
+    return { games: m.sets.reduce((a, s) => [a[0] + s[0], a[1] + s[1]], m.games.slice()), live: m.live.map((tl) => tl.map((L) => JSON.parse(JSON.stringify(L.st)))), inst: m.teams.map((T) => Object.assign({}, T.inst || defaultInst())) };
+  }
+  /* Qué ha pasado desde el último descanso: juegos y golpes ligados a cada instrucción */
+  const INSTR_TYPES = { globo: ['globo'], remate: ['remate', 'vibora', 'bandeja'], volea: ['volea'], saque: ['saque'], ritmo: null };
+  function sinceLast(m, team) {
+    const prev = m.snaps[m.snaps.length - 1];
+    if (!prev) return null;
+    const now = snapshot(m);
+    const tot = (live, types) => live[team].reduce((a, st) => {
+      Object.keys(st.byType).forEach((k) => { if (!types || types.includes(k)) { a.w += st.byType[k].w; a.e += st.byType[k].e; } });
+      return a;
+    }, { w: 0, e: 0 });
+    const delta = (types) => { const a = tot(now.live, types), b = tot(prev.live, types); return { w: a.w - b.w, e: a.e - b.e }; };
+    const changed = INSTR_IDS.filter((k) => prev.inst[team][k] !== (m.snaps.length > 1 ? m.snaps[m.snaps.length - 2].inst[team][k] : 0));
+    return {
+      games: [now.games[team] - prev.games[team], now.games[1 - team] - prev.games[1 - team]],
+      all: delta(null),
+      changed: changed.map((k) => ({ k, level: prev.inst[team][k], d: delta(INSTR_TYPES[k]) }))
+    };
+  }
+  function markSnapshot(m) { m.snaps.push(snapshot(m)); }
+
   function applyCoaching(m, team, inst, talk) {
     if (inst) m.teams[team].inst = Object.assign(defaultInst(), inst);
     if (talk === 'motivar') m.live[team].forEach((L) => { L.conf = clamp(L.conf + 2.5, -6, 6); });
@@ -734,6 +794,11 @@
     const opp = m.teams[1 - team];
     opp.players.forEach((p, i) => {
       const L = m.live[1 - team][i];
+      const wk = WEAKNESSES[p.weak];
+      if (wk && !m.revealed[1 - team][i] && L.weakErr >= 2) {
+        m.revealed[1 - team][i] = true;
+        tips.unshift('Descubierto: ' + p.last + ' ' + wk.name.charAt(0).toLowerCase() + wk.name.slice(1) + '. Prueba «' + wk.hint + '».');
+      }
       if (L.st.errors >= 6 && L.st.errors > L.st.winners * 2 && ins.target !== i) tips.push('El rival ' + p.last + ' está fallando mucho (' + L.st.errors + '). Podemos cargarle el juego.');
       if (ins.target === i && L.rhythm >= 3) tips.push(p.last + ' ha cogido ritmo de tanto recibir. Quizá toca repartir.');
     });
@@ -818,11 +883,12 @@
   }
 
   /* userPairs: [{ id, pids, players, name }]. Se reparten en cuartos distintos. */
-  function makeDraw(rng, tier, userPairs) {
+  function makeDraw(rng, tier, userPairs, rival) {
     const size = 16;
     const slots = new Array(size).fill(null);
     const places = [0, 8, 4, 12];
     userPairs.forEach((u, i) => { slots[places[i]] = Object.assign({ isUser: true }, u); });
+    if (rival) slots[15] = rival;
     let k = 0;
     for (let i = 0; i < size; i++) if (!slots[i]) slots[i] = makeAIPair(rng, tier, k++);
     const byId = {};
@@ -984,7 +1050,7 @@
   const CHAPTERS = [
     {
       id: 'barrio', title: 'Un club de barrio', goal: 'Llega a cuartos de final en un torneo del Tour Regional.',
-      intro: ['Así que tú eres el nuevo entrenador. Seis chavales, dos pistas y un bar con buena tortilla: eso es el club.', 'Aquí no ganas por tener a los mejores. Ganas leyendo el partido. En cada descanso puedes bajar al banquillo y cambiar el plan.', 'Si mandas apretar las voleas a alguien que volea mal, verás bolas en la valla. Todo tiene su precio.'],
+      intro: ['Así que tú eres el nuevo entrenador. Seis chavales, dos pistas y un bar con buena tortilla: eso es el club.', 'Aquí no ganas por tener a los mejores. Ganas leyendo el partido. En cada descanso puedes bajar al banquillo y cambiar el plan.', 'Si mandas apretar las voleas a alguien que volea mal, verás bolas en la valla. Todo tiene su precio.', 'Y ojo con Roldán y Salvatierra, los del club de La Ribera. Siempre están en los cuadros y nunca nos han tenido respeto.'],
       done: (S) => S.best.some((b) => b.tier === 0 && b.exit >= 1), reward: { money: 2000 }
     },
     {
@@ -1009,7 +1075,7 @@
     },
     {
       id: 'mejores', title: 'Entre los mejores', goal: 'Juega una final del Pro Tour.',
-      intro: ['Bienvenido al Pro Tour. Pistas centrales, cámaras y público.', 'Una final aquí te abre las puertas de los Major.'],
+      intro: ['Bienvenido al Pro Tour. Pistas centrales, cámaras y público.', 'Una final aquí te abre las puertas de los Major.', 'Roldán y Salvatierra también han subido. Si los encuentras en una final, que no se te escapen.'],
       done: (S) => S.best.some((b) => b.tier >= 2 && b.exit >= 3), reward: { money: 25000 }
     },
     {
@@ -1030,7 +1096,7 @@
     applyMatchToPlayers, injuryRisk, matchResultFrom,
     reward, makeDraw, makeAIPair, recordMatch, simulatePendingAI, roundComplete, advanceRound,
     setSens: (a, b, c, d, f) => { SENS_W = a; SENS_E = b; SENS_D = c; SENS_P = d; if (f != null) FORM = f; },
-    AREAS, AREA_IDS, areaOfStat,
+    AREAS, AREA_IDS, areaOfStat, WEAKNESSES, WEAK_IDS, PERSONAS, PERSONA_IDS, sinceLast, markSnapshot,
     trainWeek, recoverWeek, ageUp, makeMarket, makeProspects, makeStartingSquad
   };
 });
