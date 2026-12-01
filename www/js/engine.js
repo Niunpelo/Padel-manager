@@ -484,11 +484,12 @@
     // saque: primero y segundo
     const sq = effQ(m, st, si, 'saque') + clutchMod(m, st, si);
     const rq = effQ(m, rt, ri, 'resto');
-    let srvPressure = 0.15 + (sq - rq) / 60;
+    // quien saca sube a la red y tiene ventaja; un buen saque la aumenta
+    let srvPressure = 0.3 + (sq - rq) / 70;
     for (let n = 1; n <= 2 && winner == null; n++) {
       let ace = (n === 1 ? 0.035 : 0.01) * Math.exp((sq - 60) / 20) * Math.exp(-(rq - 60) / 26);
-      let fault = (n === 1 ? 0.17 : 0.035) * Math.exp(-(sq - 60) / 30);
-      if (ins.saque > 0) { ace *= n === 1 ? 2.2 : 1.6; fault *= n === 1 ? 1.7 : 1.5; srvPressure += 0.15; }
+      let fault = (n === 1 ? 0.095 : 0.016) * Math.exp(-(sq - 60) / 30);
+      if (ins.saque > 0) { ace *= n === 1 ? 2.2 : 1.6; fault *= n === 1 ? 2.0 : 1.7; srvPressure += 0.15; }
       if (ins.saque < 0) { ace *= 0.6; fault *= n === 1 ? 0.6 : 0.7; srvPressure -= 0.15; }
       if (m.key) fault *= Math.exp(-clutchMod(m, st, si) / 18);
       addFat(m, st, si, FAT_SHOT.saque);
@@ -515,7 +516,7 @@
     if (winner == null) {
       let team = rt, idx = ri, incoming = 'saque', pressure = clamp(srvPressure, -0.4, 0.9);
       let lobQ = 0;
-      for (let k = 0; k < 44 && winner == null; k++) {
+      for (let k = 0; k < 30 && winner == null; k++) {
         const myMode = mode[team], oppMode = mode[1 - team];
         const ti = m.teams[team].inst || defaultInst();
         let type, retreat = false;

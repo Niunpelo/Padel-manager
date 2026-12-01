@@ -709,16 +709,17 @@ export function createPadelMatch3D(container, opts = {}) {
     }
     return v.multiplyScalar(1.02);
   }
-  const FLIGHT = { saque: [0.9, 1.05], resto: [0.9, 1.15], volea: [0.7, 0.9], bandeja: [0.95, 1.1], vibora: [0.7, 0.85], remate: [0.45, 0.55], globo: [1.8, 2.2], chiquita: [1.0, 1.2], defensa: [0.9, 1.15], salida: [0.95, 1.2] };
+  const FLIGHT = { saque: [0.78, 0.92], resto: [0.9, 1.15], volea: [0.7, 0.9], bandeja: [0.95, 1.1], vibora: [0.7, 0.85], remate: [0.45, 0.55], globo: [1.8, 2.2], chiquita: [1.0, 1.2], defensa: [0.9, 1.15], salida: [0.95, 1.2] };
   const catOf = (type) => (type === 'bandeja' || type === 'vibora' || type === 'remate' ? 'air' : type === 'volea' ? 'volley' : 'ground');
 
-  function targetFor(type, cat, half, R, attempt, receiverZ) {
+  function targetFor(type, cat, half, R, attempt, receiverZ, box) {
     const wide = attempt > 6 ? 1.6 : 1;
-    const z = clamp((receiverZ != null ? receiverZ : 0) + rnd(-1.3, 1.3) * wide, -4.3, 4.3);
+    let z = clamp((receiverZ != null ? receiverZ : 0) + rnd(-1.3, 1.3) * wide, -4.3, 4.3);
+    if (type === 'saque' && box) z = box * rnd(0.7, 4.2); // dentro del cuadro de saque cruzado
     const f = FLIGHT[type] || [0.9, 1.1];
     let x, T = rnd(f[0], f[1]);
     if (cat === 'air') { x = rnd(8.0, 9.4); T = rnd(1.75, 2.2); }
-    else if (type === 'saque') { x = rnd(3.6, 6.4); }
+    else if (type === 'saque') { x = rnd(4.3, 6.6); }
     else if (type === 'chiquita') x = rnd(2.4, 4.2);
     else if (type === 'remate') x = rnd(5.0, 7.2);
     else if (type === 'globo') { x = rnd(8.2, 9.5); T = rnd(1.8, 2.2); }
@@ -782,9 +783,10 @@ export function createPadelMatch3D(container, opts = {}) {
   function toss(k) {
     const sh = PT.rec.shots[k];
     const sv = P[sh.t][sh.i];
-    B.p.set(sv.pos.x - sgnOf(sh.t) * 0.2, 0.95, sv.pos.z + rightZ(sh.t) * 0.45);
+    // el sacador bota la bola detrás de la línea de saque y le pega por debajo de la cintura
+    B.p.set(sv.pos.x - sgnOf(sh.t) * 0.35, 1.0, sv.pos.z + rightZ(sh.t) * 0.4);
     B.v.set(0, 0, 0); B.live = false;
-    PT.phase = 'toss'; PT.until = simT + 0.75; PT.k = k;
+    PT.phase = 'toss'; PT.until = simT + 0.9; PT.k = k; PT.tossLen = 0.9;
     sv.swing = { t0: PT.until - 0.55 * 0.62, dur: 0.62, kind: 'forehand' };
   }
 
@@ -813,7 +815,8 @@ export function createPadelMatch3D(container, opts = {}) {
       const Rp = P[next.t][next.i];
       let plan = null;
       for (let a = 0; a < 16 && !plan; a++) {
-        const { target, T } = targetFor(sh.type, catOf(next.type), half, Rp, a, Rp.pos.z);
+        const box = sh.type === 'saque' ? -Math.sign(B.p.z || 1) : 0;
+        const { target, T } = targetFor(sh.type, catOf(next.type), half, Rp, a, Rp.pos.z, box);
         const v = solve(B.p, target, T, true);
         const c = findContact(v, next.t, next.type, Rp);
         if (c) plan = { v, c };
@@ -864,7 +867,7 @@ export function createPadelMatch3D(container, opts = {}) {
       }
     }
     B.v.copy(v);
-    if (sh.res === 'falta') { PT.phase = 'fault'; PT.until = simT + 1.6; PT.k = k + 1; return; }
+    if (sh.res === 'falta' && rec.shots[k + 1]) { PT.phase = 'fault'; PT.until = simT + 1.6; PT.k = k + 1; return; }
     PT.phase = 'end'; PT.until = simT + 2.2;
   }
 
@@ -873,9 +876,11 @@ export function createPadelMatch3D(container, opts = {}) {
     if (PT.phase === 'idle' || PT.phase === 'done') return;
     if (PT.phase === 'toss') {
       const left = PT.until - simT;
-      const k = clamp(1 - left / 0.75, 0, 1);
-      B.p.y = k < 0.45 ? 0.95 - (k / 0.45) * 0.9 : 0.05 + ((k - 0.45) / 0.55) * 0.75;
-      if (left <= 0) { B.p.y = 0.8; hit(PT.k); }
+      const k = clamp(1 - left / PT.tossLen, 0, 1);
+      // cae desde la mano (aceleración real), bota y sube hasta la altura de golpeo
+      if (k < 0.5) B.p.y = 1.0 - 0.97 * Math.pow(k / 0.5, 2);
+      else { const u = (k - 0.5) / 0.5; B.p.y = 0.03 + 0.62 * Math.sin(u * Math.PI * 0.62) / Math.sin(Math.PI * 0.62); }
+      if (left <= 0) { B.p.y = 0.62; hit(PT.k); }
       return;
     }
     if (B.live) {
@@ -988,7 +993,13 @@ export function createPadelMatch3D(container, opts = {}) {
   function advance(sec) {
     acc += sec;
     let guard = 0;
-    while (acc >= DT && guard++ < 2000) { stepPoint(); stepPlayers(DT); acc -= DT; }
+    while (acc >= DT && guard++ < 2000) {
+      try { stepPoint(); stepPlayers(DT); }
+      catch (e) { if (window.console) console.warn('punto 3D interrumpido', e); B.live = false; finishPoint(); }
+      acc -= DT;
+    }
+    // si un punto se alarga más de la cuenta, se cierra
+    if (PT.resolve && PT.phase !== 'done' && simT - PT.start > 60) { B.live = false; finishPoint(); }
   }
   function loop(now) {
     if (!running) return;
@@ -1009,7 +1020,7 @@ export function createPadelMatch3D(container, opts = {}) {
       return new Promise((resolve) => {
         if (PT.resolve) PT.resolve();
         setupPoint(rec);
-        PT.rec = rec; PT.resolve = resolve;
+        PT.rec = rec; PT.resolve = resolve; PT.start = simT;
         toss(0);
         if (rec.key) excite = 0.6;
       });
