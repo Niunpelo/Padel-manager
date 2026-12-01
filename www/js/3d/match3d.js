@@ -13,6 +13,84 @@ import { RenderPass } from './vendor/addons/postprocessing/RenderPass.js';
 import { UnrealBloomPass } from './vendor/addons/postprocessing/UnrealBloomPass.js';
 import { OutputPass } from './vendor/addons/postprocessing/OutputPass.js';
 import { ShaderPass } from './vendor/addons/postprocessing/ShaderPass.js';
+import { GLTFLoader } from './vendor/addons/loaders/GLTFLoader.js';
+import * as SkeletonUtils from './vendor/addons/utils/SkeletonUtils.js';
+
+/* Personajes con esqueleto (glTF con animaciones Idle y Run, esqueleto de Mixamo) */
+export function loadCharacter(url) {
+  return new Promise((resolve, reject) => new GLTFLoader().load(url, resolve, undefined, reject));
+}
+function makeSkinnedPlayer(gltf, kit) {
+  const root = new THREE.Group();
+  const model = SkeletonUtils.clone(gltf.scene);
+  model.rotation.y = Math.PI / 2; // los modelos de Mixamo miran a +z; nuestros jugadores, a +x
+  root.add(model);
+  const tint = new THREE.Color(kit.shirt);
+  model.traverse((n) => {
+    if (n.isMesh) {
+      n.castShadow = true; n.frustumCulled = false;
+      n.material = n.material.clone();
+      if (n.material.color) n.material.color.lerp(tint, 0.45);
+    }
+  });
+  const bone = (name) => { let b = null; model.traverse((n) => { if (!b && n.isBone && n.name.replace('mixamorig:', '').replace('mixamorig', '') === name) b = n; }); return b; };
+  const B = { spine: bone('Spine1'), rArm: bone('RightArm'), rFore: bone('RightForeArm'), rHand: bone('RightHand'), lArm: bone('LeftArm'), hips: bone('Hips') };
+  const mixer = new THREE.AnimationMixer(model);
+  const clip = (n) => gltf.animations.find((a) => a.name.toLowerCase() === n);
+  const idle = mixer.clipAction(clip('idle')), run = mixer.clipAction(clip('run'));
+  idle.play(); run.play(); run.setEffectiveWeight(0);
+  // pala en la mano derecha (compensando la escala del hueso)
+  const racket = new THREE.Group();
+  const geo = new THREE.ExtrudeGeometry(racketShape(), { depth: 0.032, bevelEnabled: true, bevelThickness: 0.004, bevelSize: 0.005, bevelSegments: 2, curveSegments: 24 });
+  geo.translate(0, 0, -0.016);
+  const uv = geo.attributes.uv;
+  for (let i = 0; i < uv.count; i++) uv.setXY(i, (uv.getX(i) + 0.14) / 0.28, (uv.getY(i) + 0.42) / 0.32);
+  const face = new THREE.Mesh(geo, [new THREE.MeshStandardMaterial({ map: racketFaceTexture(kit.racket), roughness: 0.3 }), new THREE.MeshStandardMaterial({ color: kit.racket, roughness: 0.25, metalness: 0.4 })]);
+  face.castShadow = true; racket.add(face);
+  const grip = new THREE.Mesh(new THREE.CylinderGeometry(0.017, 0.019, 0.14, 10), new THREE.MeshStandardMaterial({ color: 0x15161a })); grip.position.y = -0.01; racket.add(grip);
+  if (B.rHand) {
+    model.updateMatrixWorld(true);
+    const ws = new THREE.Vector3(); B.rHand.getWorldScale(ws);
+    racket.scale.setScalar(1 / (ws.x || 1));
+    racket.position.set(0, 0.08 / (ws.x || 1), 0.02 / (ws.x || 1));
+    racket.rotation.set(0, 0, Math.PI);
+    B.rHand.add(racket);
+  }
+  return { root, skinned: true, mixer, idle, run, bones: B, racket };
+}
+const _q = new THREE.Quaternion(), _e = new THREE.Euler();
+function poseSkinned(p, t, dt) {
+  const b = p.body;
+  const w = clamp(p.speedNow / 3.5, 0, 1);
+  b.run.setEffectiveWeight(w); b.idle.setEffectiveWeight(1 - w);
+  b.run.timeScale = 0.6 + w * 0.6;
+  b.mixer.update(dt);
+  const s = p.swing;
+  if (s) {
+    const k = (t - s.t0) / s.dur;
+    if (k >= 0 && k <= 1) {
+      const back = smooth(clamp(k / 0.5, 0, 1)), fwd = smooth(clamp((k - 0.45) / 0.4, 0, 1));
+      const B = b.bones;
+      const add = (bone, x, y, z) => { if (!bone) return; _q.setFromEuler(_e.set(x, y, z)); bone.quaternion.multiply(_q); };
+      if (s.kind === 'overhead') {
+        add(B.rArm, 0, 0, -lerp(0, 2.2, back) + fwd * 1.8);
+        add(B.rFore, 0, 0, -lerp(0, 1.2, back) * (1 - fwd));
+        add(B.spine, 0, lerp(0, -0.5, back) + fwd * 0.9, 0);
+      } else {
+        const dir = s.kind === 'backhand' ? -1 : 1;
+        add(B.spine, 0, (lerp(0, -0.8, back) + fwd * 1.5) * dir, 0);
+        add(B.rArm, lerp(0, -0.9, back) * dir + fwd * 1.6 * dir, 0, -0.9);
+        add(B.rFore, 0, 0, -0.4);
+      }
+    } else if (k > 1) p.swing = null;
+  } else {
+    // pala preparada delante
+    const B = b.bones;
+    if (B.rArm) { _q.setFromEuler(_e.set(0.3, 0, -0.9 + w * 0.5)); B.rArm.quaternion.multiply(_q); }
+    if (B.rFore) { _q.setFromEuler(_e.set(0, -0.9 + w * 0.4, 0)); B.rFore.quaternion.multiply(_q); }
+  }
+}
+
 
 const G = 9.81;
 const BALL_R = 0.034;
@@ -561,7 +639,7 @@ export function createPadelMatch3D(container, opts = {}) {
   [0, 1].forEach((team) => {
     [0, 1].forEach((k) => {
       const kit = Object.assign({ skin: skinTones[team * 2 + k], hair: hairTones[team * 2 + k] }, o.teams[team].kit);
-      const body = makePlayer(kit, { cap: R() < 0.45 });
+      const body = o.character ? makeSkinnedPlayer(o.character, kit) : makePlayer(kit, { cap: R() < 0.45 });
       scene.add(body.root);
       const blob = new THREE.Mesh(new THREE.PlaneGeometry(1.1, 0.8), blobMat);
       blob.rotation.x = -Math.PI / 2; blob.position.y = 0.003; scene.add(blob);
@@ -899,13 +977,14 @@ export function createPadelMatch3D(container, opts = {}) {
     trail.forEach((m, i) => { const q = trailPos[i + 1]; m.visible = !!q && B.live && q.distanceTo(B.p) < 2.5; if (q) m.position.copy(q); });
     const hb = clamp(B.p.y / 3, 0, 1);
     ballBlob.position.set(B.p.x, 0.004, B.p.z); ballBlob.scale.setScalar(0.6 + hb * 1.4); ballBlob.material.opacity = 0.9 - hb * 0.7;
-    players.forEach((p) => posePlayer(p, simT));
+    const now = performance.now(), fdt = Math.min(0.1, (now - (syncVisuals.last || now)) / 1000) * speed; syncVisuals.last = now;
+    players.forEach((p) => { if (p.body.skinned) poseSkinned(p, simT, manualDt != null ? manualDt : fdt); else posePlayer(p, simT); });
     excite = Math.max(0, excite - 0.01);
     updateCrowd(simT, excite);
   }
   function draw() { if (composer) composer.render(); else renderer.render(scene, camera); }
 
-  let acc = 0, last = performance.now(), running = !o.manual, paused = false, speed = 1;
+  let acc = 0, last = performance.now(), running = !o.manual, paused = false, speed = 1, manualDt = null;
   function advance(sec) {
     acc += sec;
     let guard = 0;
@@ -941,7 +1020,7 @@ export function createPadelMatch3D(container, opts = {}) {
     setPaused(v) { paused = !!v; last = performance.now(); },
     setCamera(n) { if (cams[n]) { camName = n; placeCamera(true); } },
     // modo captura: avanza el tiempo a mano
-    step(sec) { advance(sec); placeCamera(true); syncVisuals(); draw(); },
+    step(sec) { advance(sec); placeCamera(true); manualDt = sec; syncVisuals(); manualDt = null; draw(); },
     tick(sec) { advance(sec); },
     get phase() { return PT.phase; },
     get shotIndex() { return PT.k; },
